@@ -1,0 +1,13 @@
+FERRAMENTAS PDF — uso local, sem instalar nada
+
+Como abrir:
+  Dê dois cliques em "index.html" (abre no Edge/Chrome).
+  Mantenha a pasta inteira junta: o index.html precisa das pastas "app" e "libs".
+
+Tudo roda no navegador. Nenhum arquivo é enviado para a internet e funciona offline.
+Dica: crie um atalho do index.html na área de trabalho ou adicione aos favoritos.
+
+Componentes de terceiros (pasta libs):
+  pdf.js (Apache-2.0), pdf-lib (MIT), qpdf (Apache-2.0, build WASM ISC),
+  Ghostscript / GhostPDL (AGPL-3.0, ver LICENSE-ghostscript-AGPL.txt),
+  Tesseract OCR (Apache-2.0).

@@ -1,0 +1,19 @@
+{
+  "name": "ferramentas-pdf",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ferramentas PDF que rodam 100% no navegador, offline e sem instalar nada.",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "libs": "python3 scripts/montar_libs.py"
+  },
+  "devDependencies": {
+    "@neslinesli93/qpdf-wasm": "0.3.1",
+    "@okathira/ghostpdl-wasm": "1.1.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/por": "1.0.0",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "3.11.174",
+    "tesseract.js-core": "6.1.2"
+  }
+}
