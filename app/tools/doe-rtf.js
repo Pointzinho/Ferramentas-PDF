@@ -301,10 +301,19 @@ function tituloCase(s) {
  * sugere: título "Instrução Normativa CAGE N. 03, de 10 de dezembro de 2026.",
  * cabeçalho "Instrução Normativa 3" e origem "CAGE".
  */
+// Atos do Governador entram na base com Origem "Gov"
+function doeOrigem(orgao, tipo) {
+  const o = String(orgao || '').trim();
+  if (/^(AG|GOV|GG|GAB|GABINETE|GOVERNADOR|PALACIO|PAL[ÁA]CIO)\b/i.test(o) || (!o && /^(Decreto|Lei)/i.test(tipo || ''))) return 'Gov';
+  return o;
+}
+const dataExt = (d, m, a) => `${String(d).padStart(2, '0')} de ${m} de ${a}`;
+
+/** Sugere título/cabeçalho/origem no padrão da base (levantado das 221 fichas da base pidap_leg). */
 function doeSugestoes(tituloDoe, extras, orgao, data) {
   const t = String(tituloDoe || '').replace(/\s+/g, ' ').trim();
   const [dd, mm, aa] = (data || '').split('-').map(Number);
-  const dataPub = dd ? `${dd} de ${MESES_EXT[mm - 1]} de ${aa}` : '';
+  const dataPub = dd ? dataExt(dd, MESES_EXT[mm - 1], aa) : '';
   const m = /^(.*?)\s+N\s*[º°o.]\s*([\d.\/-]+[A-Z]?)\s*[,.]?\s*(.*)$/i.exec(t);
   const NORMATIVO = /^(Portaria|Resolu|Decreto|Instru|Lei|Boletim|Edital|Ordem|Despacho|Delibera|Parecer|Ato|Aviso|Of[ií]cio|Circular|Comunicado|S[úu]mula|Apostila)/i;
   if (m && NORMATIVO.test(m[1])) {
@@ -315,21 +324,38 @@ function doeSugestoes(tituloDoe, extras, orgao, data) {
       sigla = lastW; tipoWords = tipoWords.slice(0, -1);
     }
     const tipo = tituloCase(tipoWords.join(' '));
+    const origem = doeOrigem(sigla || orgao, tipo);
     const num = m[2].replace(/\.$/, '');
-    const numTitulo = /^\d+$/.test(num) ? num.padStart(2, '0') : num;
+    // base: Portaria/Ordem de Serviço com 3 dígitos (038), IN com 2 (03), Decreto/Lei com ponto de milhar (59.115)
+    let numTitulo = num;
+    if (/^\d+$/.test(num)) numTitulo = /^(Portaria|Ordem de Servi)/i.test(tipo) ? num.padStart(3, '0')
+      : /^(Decreto|Lei)/i.test(tipo) && num.length > 3 ? Number(num).toLocaleString('pt-BR') : num.padStart(2, '0');
     const numCab = num.split('/')[0].replace(/\./g, '').replace(/^0+(?=\d)/, '');
+    // base: Decreto, Lei, Instrução Normativa e Resolução usam a data do ato; os demais, a data de publicação
     const dm = /DE\s+(\d{1,2})[ºo°]?\s+DE\s+([A-ZÇ]+)\s+DE\s+(\d{4})/i.exec(m[3]);
-    const dataTit = dm && MESES_EXT.includes(dm[2].toLowerCase()) ? `${parseInt(dm[1], 10)} de ${dm[2].toLowerCase()} de ${dm[3]}` : dataPub;
+    const usaDataAto = /^(Decreto|Lei|Instru|Resolu)/i.test(tipo);
+    const dataTit = usaDataAto && dm && MESES_EXT.includes(dm[2].toLowerCase()) ? dataExt(parseInt(dm[1], 10), dm[2].toLowerCase(), dm[3]) : dataPub;
     const extra = (extras || []).map(x => tituloCase(x.replace(/[.:]$/, '')).replace(/^Procuradoria-Geral do Estado do Rio Grande do Sul$/i, 'PGE-RS')).filter(Boolean);
-    // portarias, resoluções e instruções normativas levam a sigla do órgão no título
-    const siglaTit = sigla || (/^(Portaria|Resolu|Instru|Ordem de Servi)/i.test(tipo) ? (orgao || '') : '');
+    let siglaTit = sigla || (/^(Portaria|Resolu|Instru)/i.test(tipo) ? (orgao || '') : '');
+    if (/^Ordem de Servi/i.test(tipo) && origem === 'Gov') siglaTit = 'do Governador';
+    else if (/^Ordem de Servi/i.test(tipo)) siglaTit = sigla || orgao || '';
+    if (/^Portaria Conjunta/i.test(tipo)) siglaTit = siglaTit.replace(/-/g, '/');
     const titulo = `${tipo}${siglaTit ? ' ' + siglaTit : ''} N. ${numTitulo}${extra.length ? ' – ' + extra.join(' – ') : ''}${dataTit ? ', de ' + dataTit : ''}.`;
-    return { titulo, cabecalho: `${tipo} ${numCab}`, origem: sigla || orgao || '' };
+    return { titulo, cabecalho: `${tipo} ${numCab}`, origem: /^Portaria Conjunta/i.test(tipo) ? origem.replace(/\//g, '-') : origem };
   }
-  if (!t) return { titulo: '', cabecalho: '', origem: orgao || '' };
+  if (!t) return { titulo: '', cabecalho: '', origem: doeOrigem(orgao) };
   const full = tituloCase([t].concat(extras || []).join(' ').replace(/[.:]$/, ''));
   const cab = full.replace(/\s+de\s+\d{1,2}\/\d{1,2}\/\d{4}/i, '');
-  return { titulo: full + '.', cabecalho: cab, origem: orgao || '' };
+  // base: títulos sem número terminam com a data de publicação ("..., de 11 de dezembro de 2026.")
+  return { titulo: full + (dataPub && !/,\s+de\s+\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4}$/i.test(full) ? ', de ' + dataPub : '') + '.', cabecalho: cab, origem: doeOrigem(orgao) };
+}
+
+/** Marcador (destino de salto) que a base coloca no cabeçalho: Portaria_SJCDH_606-2026 */
+function doeMarcador(cabecalho, origem, data) {
+  const ano = (String(data || '').match(/\d{4}$/) || [''])[0];
+  const m = /^(.*\S)\s+(\d+)$/.exec(String(cabecalho || '').trim());
+  if (!m || !ano) return '';
+  return `${m[1]}_${origem || ''}_${m[2]}-${ano}`;
 }
 
 /** Extrai o ato e devolve parágrafos + sugestões de título/cabeçalho/origem. */
@@ -368,10 +394,78 @@ async function doeActInfo(d, r, data) {
         : desc + (ctr && !desc.includes(ctr[1]) ? ' ' + ctr[1] : '');
       if (proc) cab += ' - Processo ' + proc[1].replace(/\D/g, '');
       sug.cabecalho = cab;
-      if (!sug.titulo) sug.titulo = '';
+      sug.origem = doeOrigem(r.orgao);
+      // título no padrão da base: "Contrato PGE-RS N. 2024/022805 - Termo Aditivo N. 2 – Empresa, de 03 de dezembro de 2026."
+      const emp = /CONTRATAD[OA]\s*:?\s*([^\n;]+?)(?=\s*[,;]?\s*(?:CNPJ|CPF|inscrit|com sede|\n|$))/i.exec(tudo);
+      const [dd, mm, aa] = (data || '').split('-').map(Number);
+      const sig = /^PGE$/i.test(sug.origem) ? 'PGE-RS' : sug.origem;
+      const nomeEmp = emp ? emp[1].replace(/[.,]+$/, '').trim() : '';
+      const empresa = emp ? ' – ' + (nomeEmp === nomeEmp.toUpperCase() ? tituloCase(nomeEmp) : nomeEmp).replace(/\bLtda\b/, 'Ltda.').replace(/\bS\/?a\b\.?$/i, 'S.A.').replace(/\.\.$/, '.') : '';
+      const nCtr = ta ? ta[2] : ctr ? ctr[1] : '';
+      if (nCtr && dd) {
+        const base = /^Rescis/i.test(desc) ? `Rescisão Contrato ${sig} N. ${nCtr}` : `Contrato ${sig} N. ${nCtr}` + (ta ? ` - Termo Aditivo N. ${ta[1]}` : '');
+        sug.titulo = `${base}${empresa}, de ${dataExt(dd, MESES_EXT[mm - 1], aa)}.`;
+      } else if (!sug.titulo) sug.titulo = '';
     }
   }
   return { paras, tituloIndex: ti, ...sug };
+}
+
+
+// Parágrafo centralizado: na base, só nome+cargo usa o estilo Assinatura; "ANEXO ..." usa Anexo;
+// CAPÍTULO/TÍTULO/Seção e demais títulos internos ficam como Normal centralizado.
+const CARGOS = /(Secret[áa]ri|Procurador|Governador|Diretor|Presidente|Contador|Coordenador|Chefe|Subsecret|Superintendente|Auditor|Assessor|Delegad|Comandante|Defensor|Prefeit|Gerente|Membro|Relator|Ordenador|Respons[áa]vel)/i;
+function doeTipoCentral(p) {
+  const tx = (p.parts || []).map(x => x.br ? '\n' : x.text).join('').trim();
+  if (/^ANEXO\b/i.test(tx)) return 'anexo';
+  if (/^(CAP[ÍI]TULO|T[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O|LIVRO|PARTE)\b/i.test(tx)) return 'normal';
+  const linhas = tx.split('\n').map(s => s.trim()).filter(Boolean);
+  if (linhas.length >= 2 && linhas.length <= 5 && linhas.slice(1).some(l => CARGOS.test(l))) return 'assinatura';
+  if (linhas.length === 1 && CARGOS.test(tx) && tx.length < 90 && !/[:;]$/.test(tx)) return 'assinatura';
+  if (linhas.length <= 2 && /^[A-ZÀ-Ý][A-Za-zÀ-ÿ .'-]+,$/.test(linhas[0] || '')) return 'assinatura';
+  return 'normal';
+}
+
+
+// Assinatura alinhada à esquerda no DOE: nome em negrito ("Fulano," ou CAIXA ALTA) + linha(s) de cargo
+function doeEhAssinatura(p) {
+  if (!p.parts || !p.parts.length) return false;
+  const tx = p.parts.map(x => x.br ? '\n' : x.text).join('').trim();
+  const linhas = tx.split('\n').map(s => s.trim()).filter(Boolean);
+  if (linhas.length < 2 || linhas.length > 5 || tx.length > 260) return false;
+  const primeiro = p.parts.find(x => !x.br && x.text.trim());
+  if (!primeiro || !primeiro.bold) return false;
+  const nome = linhas[0];
+  if (!/^[A-ZÀ-Ý][A-Za-zÀ-ÿ .'-]{4,70},?$/.test(nome) || /[:;]$/.test(nome) || /^(Art|Par[áa]grafo|RESOLVE|DECRETA|CONSIDERANDO)/i.test(nome)) return false;
+  return linhas.slice(1).some(l => CARGOS.test(l));
+}
+
+
+// No DOE o nome e o cargo vêm em parágrafos separados; na base ficam num só parágrafo Assinatura (nome\linecargo)
+function doeJuntarAssinaturas(paras) {
+  const txt = p => (p.parts || []).map(x => x.br ? '\n' : x.text).join('').trim();
+  const out = paras.map(p => ({ ...p }));
+  for (let i = 0; i < out.length - 1; i++) {
+    const p = out[i]; if (p.table || !p.parts) continue;
+    const t = txt(p); const prim = p.parts.find(x => !x.br && x.text.trim());
+    if (!prim || !prim.bold || t.includes('\n') || t.length > 70) continue;
+    if (!/^[A-ZÀ-Ý][A-Za-zÀ-ÿ .'-]{4,69},?$/.test(t) || /^(Art|Par[áa]grafo|RESOLVE|DECRETA|CONSIDERANDO|ANEXO|CAP[ÍI]TULO)/i.test(t)) continue;
+    if (!(/,$/.test(t) || t === t.toUpperCase())) continue;
+    const juntos = [];
+    for (let k = i + 1; k < out.length && juntos.length < 3; k++) {
+      const q = out[k]; if (q.table || !q.parts || (q.blankBefore && juntos.length)) break;
+      const u = txt(q); const qb = q.parts.find(x => !x.br && x.text.trim());
+      if (!u || u.length > 110 || (qb && qb.bold && !CARGOS.test(u) && !juntos.length)) break;
+      if (!(CARGOS.test(u) || (juntos.length && /,$/.test(txt(out[k - 1]))))) break;
+      juntos.push(k);
+      if (!/,$/.test(u)) break;
+    }
+    if (!juntos.length || !juntos.some(k => CARGOS.test(txt(out[k])))) continue;
+    for (const k of juntos) { p.parts = p.parts.concat([{ br: true }], out[k].parts); out[k].pular = true; }
+    p.assinatura = true; p.center = false;
+    i = juntos[juntos.length - 1];
+  }
+  return out;
 }
 
 /* ---------- RTF ---------- */
@@ -407,13 +501,24 @@ class FolioRtf {
     return parts.map(s => s.br ? '\\line ' : `{${s.bold ? '\\b' : '\\b0'}${CH}\\fs${size} ${rtfEsc(s.text)}}`).join('');
   }
   addAct({ cabecalho, data, origem, titulo, paras, tituloIndex, rodape }) {
-    let o = `\\pard\\plain \\s1 ${NDOC} {\\b\\f0\\fs24 ${rtfEsc(cabecalho || '')}\\tab Data de Publica\\'e7\\'e3o no DO ${rtfEsc((data || '').replace(/-/g, '/'))}\\line Origem ${rtfEsc(origem || '')} \\line \\par }\n`;
-    if (titulo) o += `\\pard \\s4 \\qc\\sl240\\slmult1\\sa200 {\\b${CH}\\fs32 ${rtfEsc(titulo)}\\par }\n`;
+    const dt = (data || '').replace(/-/g, '/');
+    const mk = rtfEsc(doeMarcador(cabecalho, origem, dt));
+    const bk = mk ? `{\\*\\bkmkstart ${mk}}{\\*\\bkmkend ${mk}}` : '';
+    let o = `\\pard\\plain \\s1 ${NDOC} {\\b\\f0\\fs24 ${rtfEsc(cabecalho || '')}\\tab Data de Publica\\'e7\\'e3o no DO ${rtfEsc(dt)}\\line Origem ${rtfEsc(origem || '')} \\line ${bk}\\par }\n`;
+    if (titulo) o += `\\pard \\s38 \\qc\\sl240\\slmult1\\sa200 {\\b${CH}\\fs32 ${rtfEsc(titulo)}\\par }\n`;
+    paras = doeJuntarAssinaturas(paras);
     paras.forEach((p, i) => {
+      if (p.pular) return;
       if (i === tituloIndex && titulo) return; // título do DOE substituído pelo título padronizado
       if (p.table) { o += this.table(p.table); return; }
       if (p.blankBefore && i > 0 && !(i === tituloIndex + 1 && titulo)) o += BODY + '\\par\n';
-      if (p.center) o += `\\pard \\s2 \\qc ${this.runs(p.parts)}\\par\n`;
+      if (p.center) {
+        const k = doeTipoCentral(p);
+        if (k === 'assinatura') o += `\\pard \\s12 \\qc ${this.runs(p.parts)}\\par\n`;
+        else if (k === 'anexo') o += `\\pard \\s11 \\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`;
+        else o += `\\pard \\qc\\sl0\\slmult1\\sb0\\sa0 ${this.runs(p.parts)}\\par\n`;
+      }
+      else if (p.assinatura || doeEhAssinatura(p)) o += `\\pard \\s12 \\qc ${this.runs(p.parts)}\\par\n`; // base: assinatura sempre no estilo Assinatura, centralizada
       else o += BODY + this.runs(p.parts) + '\\par\n';
     });
     if (rodape) o += `\\pard {\\b0${CH}\\fs24 ${rtfEsc(rodape)}\\par }\n`;
@@ -431,7 +536,7 @@ class FolioRtf {
         o += `\\cellx${Math.round((c.x1 - t.left) * scale)}`;
       }
       o += '\n';
-      for (const c of row.cells) o += `\\pard\\intbl \\s3 \\qc\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs20 ${rtfEsc(c.text)}\\cell}`;
+      for (const c of row.cells) o += `\\pard\\intbl \\s35 \\qc\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs20 ${rtfEsc(c.text)}\\cell}`;
       o += '\\pard\\intbl \\row\n';
     }
     return o + '\\pard\n';
@@ -439,7 +544,10 @@ class FolioRtf {
   toBlob() {
     const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
     const st = '{\\stylesheet{\\s0\\qj\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 \\b0' + CH + '\\fs24 Normal;}'
-      + `{\\s1${NDOC} \\b\\f0\\fs24 NDoc;}{\\s2\\qc \\b\\fs24\\cf0 Assinatura;}{\\s3\\sl240\\slmult1 \\b\\fs20\\cf0 Tabela;}{\\s4\\qc\\sl240\\slmult1\\sa200 \\b\\fs32 T\\'edtulo 1;}}`;
+      + `{\\s1${NDOC} \\b\\f0\\fs24 NDoc;}`
+      + `{\\s10\\qc\\sb180\\sa180 \\b\\fs24 Altera\\'e7\\'e3o;}{\\s11\\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 \\b\\fs24\\cf0 Anexo;}`
+      + `{\\s12\\qc \\b\\fs24\\cf0 Assinatura;}{\\s35\\sl240\\slmult1 \\b\\fs20\\cf0 Tabela;}`
+      + `{\\s38\\qc\\sl240\\slmult1\\sa200 \\b\\fs32 T\\'edtulo 1;}{\\s39\\qc\\sb216\\sa216 \\b\\fs24\\cf0 T\\'edtulo 2;}}`;
     const doc = '{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset0 Calibri;}}' + ct + st
       + '\\paperw12240\\paperh15840\\margl1800\\margt1440\\margr1800\\margb1440\\widowctrl\\sectd\n' + this.body + '}';
     return new Blob([doc], { type: 'application/rtf' });
