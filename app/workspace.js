@@ -134,6 +134,7 @@ function openTool(tool, root) {
   const statusEl = el('div', { class: 'status' });
   const prog = el('progress', { value: 0, max: 1, style: { display: 'none' } });
   const resultsEl = el('div');
+  const listEl = el('section', { class: 'rwide' }); // lista de arquivos em largura total, abaixo da área de trabalho
   const runBtn = el('button', { class: 'btn big', disabled: true, onclick: run }, tool.action || 'Processar');
 
   // painel de opções
@@ -174,6 +175,7 @@ function openTool(tool, root) {
     el('div', { class: 'thead' }, el('div', { class: 'ic', style: { background: cat.color } }, tool.icon),
       el('div', {}, el('h2', {}, tool.name), el('p', {}, tool.desc))),
     el('div', { class: 'tbody' }, work, panel),
+    listEl,
     fileInput);
 
   // arrastar arquivos para a área de trabalho
@@ -490,7 +492,7 @@ function openTool(tool, root) {
   }
 
   /* ----- execução ----- */
-  function clearResults() { resultsEl.replaceChildren(); if (!st.busy) setStatus(''); }
+  function clearResults() { resultsEl.replaceChildren(); listEl.replaceChildren(); if (!st.busy) setStatus(''); }
 
   function progress(done, total, msg) {
     prog.style.display = ''; prog.max = Math.max(1, total); prog.value = done;
@@ -540,10 +542,14 @@ function openTool(tool, root) {
       finally { ev.target.disabled = false; ev.target.textContent = `Baixar tudo (.zip)`; }
     } }, 'Baixar tudo (.zip)');
     const oneBtn = files.length === 1 && el('button', { class: 'btn big ok', onclick: () => Util.download(files[0].blob, files[0].name.split('/').pop()) }, 'Baixar ' + files[0].name.split('/').pop().replace(/^.*\./, '.').toUpperCase().slice(1));
+    const irLista = el('button', { class: 'reset', type: 'button', onclick: () => listEl.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, 'Ver os arquivos ↓');
     resultsEl.replaceChildren(el('div', { class: 'results' },
       el('h5', {}, `✓ ${files.length} arquivo(s) · ${Util.fmtSize(total)}`),
-      oneBtn || zipBtn,
-      el('div', { class: 'rlist' }, rows)));
+      oneBtn || zipBtn, el('div', { style: { marginTop: '8px' } }, irLista)));
+    listEl.replaceChildren(el('div', { class: 'rhead' }, el('h3', {}, `Arquivos gerados (${files.length})`),
+      el('span', { class: 's' }, Util.fmtSize(total)), (oneBtn || zipBtn) && (files.length > 1 ? el('button', { class: 'btn ok', onclick: () => zipBtn.click() }, 'Baixar tudo (.zip)') : null)),
+      el('div', { class: 'rlist' }, rows));
+    listEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   const api = { renderWork, setStatus };
