@@ -99,7 +99,7 @@ async function doeAnalyze(entry, onProgress) {
         }
         to = Math.max(to, n);
       }
-      rows.push({ id: rows.length + 1, use: true, page: n, kind: a.subtype, author, comment: c.text, orgao: c.orgao, protocolo: prot ? prot.num : '', range: from === to ? String(from) : `${from}-${to}`, auto });
+      rows.push({ id: rows.length + 1, use: true, page: n, kind: a.subtype, author, comment: c.text, orgao: c.orgao, protocolo: prot ? prot.num : '', protPage: prot ? prot.page : null, range: from === to ? String(from) : `${from}-${to}`, auto });
     }
   }
   return { rows, pages: d.numPages, data: await doeDate(d, entry.name) };
@@ -171,6 +171,12 @@ App.register({
     { id: 'saida', label: 'Resultado', type: 'select', default: 'separados', choices: [['separados', 'Um PDF por comentário'], ['unico', 'Um PDF com todos'], ['lista', 'Só a lista de protocolos']] },
     { id: 'semPdf', label: 'Não gerar PDF para comentários com', type: 'text', default: 'Afastamento', showIf: v => v.saida !== 'lista',
       hint: 'Palavras separadas por vírgula (maiúsculas e acentos não importam). Eles continuam na lista de protocolos.' },
+    { id: 'rtf', label: 'Gerar RTF para o Folio Views', type: 'checkbox', default: true,
+      hint: 'Texto do ato tirado do PDF, já formatado (Calibri 12, título e assinatura centralizados, negritos do DOE). Confira antes de importar.' },
+    { id: 'titulo', label: 'Título no RTF', type: 'select', default: 'padrao', showIf: v => v.rtf, choices: [['padrao', 'Padrão Folio: Portaria SEMA N. 236, de 14 de dezembro de 2026'], ['doe', 'Como está no DOE: PORTARIA Nº 236, DE 04 DE DEZEMBRO DE 2026']],
+      hint: 'O padrão usa a data da publicação. Títulos fora do formato "TIPO Nº 123" ficam como no DOE.' },
+    { id: 'rodape', label: 'Linha final do RTF', type: 'text', default: '(Publicado no DOE em {data}, p. {paginas})', advanced: true, showIf: v => v.rtf,
+      hint: 'Variáveis: {data} (14/12/2026), {paginas} (101-103), {protocolo}. Vazio = sem linha final.' },
     { id: 'listas', label: 'Lista de protocolos', type: 'select', default: 'ambos', choices: [['ambos', 'CSV (Excel) e TXT'], ['csv', 'Só CSV (Excel)'], ['txt', 'Só TXT'], ['nenhuma', 'Não gerar']] },
     { id: 'nomeArq', label: 'Nome dos arquivos', type: 'text', default: 'DOE_{data}_p.{paginas}_{comentario}', advanced: true, showIf: v => v.saida === 'separados',
       hint: 'Variáveis: {data} (14-12-2026), {paginas} (101-103), {comentario} (sem o "(p. …)"), {descricao} (sem o órgão), {orgao}, {protocolo}, {n}.' },
@@ -233,6 +239,22 @@ App.register({
       return doc;
     };
     const itemsOf = r => Util.parsePages(r.range, total).map(n => ({ entry: e, pageNo: n, rot: 0 }));
+    // RTF para o Folio (um por comentário que gera PDF)
+    const rtfNames = new Map();
+    if (v.rtf) {
+      const d = await e.js();
+      const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';
+      const alvo = sel.filter(r => !doeSemPdf(r, v));
+      for (let i = 0; i < alvo.length; i++) {
+        const r = alvo[i];
+        progress(i, alvo.length, `Montando RTF: ${r.comment}…`);
+        const blob = await doeActRtf(d, r, data, v.rodape, v.titulo);
+        if (!blob) continue;
+        const name = doeFileName(pattern, r, data, Util.pad(i + 1, String(alvo.length).length)) + '.rtf';
+        rtfNames.set(r, name);
+        files.push({ name, blob });
+      }
+    }
     if (v.saida === 'separados') {
       const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';
       for (let i = 0; i < sel.length; i++) {
@@ -274,6 +296,8 @@ App.register({
     }
     if (!files.length) throw new Error('Nada para gerar: escolha uma lista ou um tipo de PDF.');
     const semProt = sel.filter(r => !r.protocolo).length;
-    return { files, zipName: base + '_recortes', note: semProt ? `${semProt} comentário(s) sem protocolo encontrado.` : '' };
+    const semRtf = v.rtf ? sel.filter(r => !doeSemPdf(r, v) && !rtfNames.has(r)).length : 0;
+    files.sort((a, b) => (a.name > b.name) - (a.name < b.name));
+    return { files, zipName: base + '_recortes', note: [semProt ? `${semProt} comentário(s) sem protocolo encontrado.` : '', semRtf ? `${semRtf} RTF não gerado(s): texto do ato não encontrado.` : ''].filter(Boolean).join(' ') };
   },
 });
