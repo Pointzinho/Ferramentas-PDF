@@ -4,6 +4,10 @@ Suíte de ferramentas para PDF no estilo iLovePDF, que roda **100% no navegador*
 
 Foi feita para computadores de trabalho onde não dá para instalar programas (sem Python, sem permissão de administrador): qualquer Edge ou Chrome abre direto do disco. Nenhum arquivo sai do computador.
 
+**Acesse online:** https://pointzinho.github.io/Ferramentas-PDF/
+
+Mesmo pela versão online, os arquivos são processados no seu navegador e nunca são enviados para servidor nenhum.
+
 ## Ferramentas
 
 | Categoria | Ferramenta | O que faz |
@@ -33,6 +37,10 @@ Todas as ferramentas têm configurações **básicas** e **avançadas**, e lembr
 
 ## Como usar
 
+**Online:** abra https://pointzinho.github.io/Ferramentas-PDF/ em qualquer computador.
+
+**Offline, sem internet:**
+
 1. Baixe o projeto: botão **Code → Download ZIP** aqui no GitHub.
 2. Extraia o zip.
 3. Dê dois cliques em `index.html`.
@@ -41,7 +49,7 @@ A pasta precisa ficar inteira: o `index.html` usa as pastas `app/` e `libs/`. Di
 
 **Navegadores:** testado no Chromium (Edge e Chrome). Precisa de um navegador atualizado com suporte a WebAssembly.
 
-Também funciona hospedado em qualquer servidor de arquivos estáticos (por exemplo, GitHub Pages), sem mudar nada.
+Também funciona em qualquer outra hospedagem de arquivos estáticos (Cloudflare Pages, Netlify, um servidor próprio), sem build: é só servir a pasta como está.
 
 ## Como funciona
 
