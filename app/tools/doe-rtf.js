@@ -408,6 +408,9 @@ async function doeActInfo(d, r, data) {
       } else if (!sug.titulo) sug.titulo = '';
     }
   }
+  sug.titulo = doeTituloSemProcesso(sug.titulo);
+  // base: atos sem número separam o complemento com travessão ("Concessão de Licença Prêmio – Quadro de Pessoal da PGE")
+  if (sug.titulo && !/\bN\.\s/.test(sug.titulo)) sug.titulo = sug.titulo.replace(/ - /g, ' – ');
   return { paras, tituloIndex: ti, ...sug };
 }
 
@@ -477,9 +480,17 @@ function doeTituloReserva(info, r, data) {
   const [dd, mm, aa] = String(data || '').split('-').map(Number);
   const fim = dd ? ', de ' + dataExt(dd, MESES_EXT[mm - 1], aa) + '.' : '.';
   const doeTit = info && info.tituloIndex >= 0 && info.paras[info.tituloIndex] ? paraText(info.paras[info.tituloIndex]).replace(/\s+/g, ' ').trim() : '';
-  if (doeTit) return tituloCase(doeTit.replace(/[.:]$/, '')).replace(/\s+N\s*[º°]\s*/i, ' N. ') + (/\bde\s+\d{4}$/i.test(doeTit) ? '.' : fim);
+  if (doeTit) return doeTituloSemProcesso(tituloCase(doeTit.replace(/[.:]$/, '')).replace(/\s+N\s*[º°]\s*/i, ' N. ') + (/\bde\s+\d{4}$/i.test(doeTit) ? '.' : fim));
   const base = (info && info.cabecalho) || String(r.comment || '').replace(/\s*\(\s*p[^)]*\)/i, '').replace(/\s+[-–]\s+Base\s+Access\s*$/i, '').replace(/^[^-–]+[-–]\s*/, '').trim();
-  return base ? base.replace(/[.,]$/, '') + fim : '';
+  return base ? doeTituloSemProcesso(base.replace(/[.,]$/, '')).replace(/ - /g, ' – ') + fim : '';
+}
+
+
+// O número do processo fica só no cabeçalho (retângulo); no Título 1 ele sai.
+function doeTituloSemProcesso(t) {
+  return String(t || '')
+    .replace(/\s*[-–—]?\s*(?:Processo|Proc\.|PROA|SEI)(?:\s+(?:Administrativo|Eletr[ôo]nico|SEI|PROA))?\s*(?:n[º°o.]?\s*)?:?\s*[\d.\/-]{6,}/gi, '')
+    .replace(/\s+,/g, ',').replace(/\s*[-–—]\s*(?=,|\.$|$)/g, '').replace(/\s{2,}/g, ' ').trim();
 }
 
 /* ---------- RTF ---------- */
