@@ -274,7 +274,7 @@ App.register({
         const info = r.info || await doeActInfo(d, r, data);
         if (!info) continue;
         const f = r.folio || {};
-        doc.addAct({ cabecalho: f.cabecalho ?? info.cabecalho, origem: f.origem ?? info.origem, titulo: f.titulo ?? info.titulo, data,
+        doc.addAct({ cabecalho: (f.cabecalho || '').trim() || info.cabecalho, origem: (f.origem || '').trim() || info.origem || r.orgao, titulo: (f.titulo || '').trim() || info.titulo || doeTituloReserva(info, r, data), data,
           paras: info.paras, tituloIndex: info.tituloIndex, rodape: doeRodape(v.rodape, r, data) });
         if (v.rtf === 'separados') {
           const name = doeFileName(pattern, r, data, Util.pad(i + 1, String(alvo.length).length)) + '.rtf';

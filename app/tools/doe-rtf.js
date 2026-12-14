@@ -470,6 +470,18 @@ function doeJuntarAssinaturas(paras) {
 
 const paraTextoCurto = p => (p.parts || []).map(x => x.br ? ' ' : x.text).join('').trim().length < 160;
 
+
+// Todo ato precisa de título (Título 1). Se não foi detectado nem digitado, monta um a partir do
+// título do DOE ou do cabeçalho/comentário, com a data de publicação no fim.
+function doeTituloReserva(info, r, data) {
+  const [dd, mm, aa] = String(data || '').split('-').map(Number);
+  const fim = dd ? ', de ' + dataExt(dd, MESES_EXT[mm - 1], aa) + '.' : '.';
+  const doeTit = info && info.tituloIndex >= 0 && info.paras[info.tituloIndex] ? paraText(info.paras[info.tituloIndex]).replace(/\s+/g, ' ').trim() : '';
+  if (doeTit) return tituloCase(doeTit.replace(/[.:]$/, '')).replace(/\s+N\s*[º°]\s*/i, ' N. ') + (/\bde\s+\d{4}$/i.test(doeTit) ? '.' : fim);
+  const base = (info && info.cabecalho) || String(r.comment || '').replace(/\s*\(\s*p[^)]*\)/i, '').replace(/\s+[-–]\s+Base\s+Access\s*$/i, '').replace(/^[^-–]+[-–]\s*/, '').trim();
+  return base ? base.replace(/[.,]$/, '') + fim : '';
+}
+
 /* ---------- RTF ---------- */
 const CP1252 = { '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a, '‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e,
   '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '˜': 0x98, '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f };
