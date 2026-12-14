@@ -526,8 +526,13 @@ function openTool(tool, root) {
     const rows = files.map(f => {
       const short = f.name.split('/').pop();
       const url = URL.createObjectURL(f.blob);
-      return el('div', { class: 'rrow' }, el('span', { class: 'n', title: f.name }, f.name), el('span', { class: 's' }, Util.fmtSize(f.blob.size)),
-        el('a', { href: url, download: short }, 'Baixar'));
+      const ext = (short.match(/\.([a-z0-9]{1,5})$/i) || ['', ''])[1].toUpperCase();
+      // nome quebra em _ - . / (e não no meio das palavras)
+      const nome = el('span', { class: 'n', title: f.name });
+      f.name.split(/(?<=[_\-./])/).forEach((pt, i) => { if (i) nome.append(el('wbr')); nome.append(pt); });
+      return el('div', { class: 'rrow' }, nome,
+        el('div', { class: 'rmeta' }, ext && el('span', { class: 'rext' }, ext), el('span', { class: 's' }, Util.fmtSize(f.blob.size)),
+          el('a', { class: 'btn rdl', href: url, download: short }, '⬇ Baixar')));
     });
     const zipBtn = files.length > 1 && el('button', { class: 'btn big ok', onclick: async ev => {
       ev.target.disabled = true; ev.target.textContent = 'Gerando .zip…';
@@ -538,7 +543,7 @@ function openTool(tool, root) {
     resultsEl.replaceChildren(el('div', { class: 'results' },
       el('h5', {}, `✓ ${files.length} arquivo(s) · ${Util.fmtSize(total)}`),
       oneBtn || zipBtn,
-      el('div', { class: 'rlist', style: { marginTop: '10px' } }, rows)));
+      el('div', { class: 'rlist' }, rows)));
   }
 
   const api = { renderWork, setStatus };
