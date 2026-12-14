@@ -10,6 +10,7 @@ const CATS = {
   'Segurança': { color: 'var(--c-seg)' },
   'Otimizar':  { color: 'var(--c-otim)' },
   'OCR':       { color: 'var(--c-ocr)' },
+  'Diário Oficial': { color: 'var(--c-doe)' },
 };
 
 /* ---------- DOM ---------- */

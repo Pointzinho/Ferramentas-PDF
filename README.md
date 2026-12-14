@@ -32,6 +32,7 @@ Mesmo pela versão online, os arquivos são processados no seu navegador e nunca
 | **Otimizar** | Comprimir PDF | Três níveis prontos ou DPI personalizado; mostra a redução e mantém o original se não diminuir |
 | | Tons de cinza | Converte o PDF para preto e branco |
 | **OCR** | OCR | Torna PDFs escaneados pesquisáveis (texto invisível sobre a página original) e/ou gera `.txt`; português e inglês |
+| **Diário Oficial** | Recortar comentados | Lê os comentários do DOE (realce, retângulo, sublinhado, nota), encontra o protocolo de cada ato comentado e recorta só as páginas dele; copia os protocolos e gera lista `.csv` |
 
 Todas as ferramentas têm configurações **básicas** e **avançadas**, e lembram as últimas escolhas (senhas nunca são salvas). Marca d'água, numeração e assinatura funcionam também em páginas giradas e preservam favoritos, links e formulários do PDF original.
 
