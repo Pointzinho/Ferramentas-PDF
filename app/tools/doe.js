@@ -171,11 +171,9 @@ App.register({
     { id: 'saida', label: 'Resultado', type: 'select', default: 'separados', choices: [['separados', 'Um PDF por comentário'], ['unico', 'Um PDF com todos'], ['lista', 'Só a lista de protocolos']] },
     { id: 'semPdf', label: 'Não gerar PDF para comentários com', type: 'text', default: 'Afastamento', showIf: v => v.saida !== 'lista',
       hint: 'Palavras separadas por vírgula (maiúsculas e acentos não importam). Eles continuam na lista de protocolos.' },
-    { id: 'rtf', label: 'Gerar RTF para o Folio Views', type: 'checkbox', default: true,
-      hint: 'Texto do ato tirado do PDF, já formatado (Calibri 12, título e assinatura centralizados, negritos do DOE). Confira antes de importar.' },
-    { id: 'titulo', label: 'Título no RTF', type: 'select', default: 'padrao', showIf: v => v.rtf, choices: [['padrao', 'Padrão Folio: Portaria SEMA N. 236, de 14 de dezembro de 2026'], ['doe', 'Como está no DOE: PORTARIA Nº 236, DE 04 DE DEZEMBRO DE 2026']],
-      hint: 'O padrão usa a data da publicação. Títulos fora do formato "TIPO Nº 123" ficam como no DOE.' },
-    { id: 'rodape', label: 'Linha final do RTF', type: 'text', default: '(Publicado no DOE em {data}, p. {paginas})', advanced: true, showIf: v => v.rtf,
+    { id: 'rtf', label: 'RTF para o Folio Views', type: 'select', default: 'unico', choices: [['unico', 'Um RTF com todos os atos (importa de uma vez)'], ['separados', 'Um RTF por ato'], ['nao', 'Não gerar']],
+      hint: 'Já sai no formato da base Leis e Normas: cabeçalho preenchido (NDoc), título, assinatura e tabelas. Confira os campos do Folio em cada ato antes de gerar.' },
+    { id: 'rodape', label: 'Linha final do RTF', type: 'text', default: '(Publicado no DOE em {data}, p. {paginas})', advanced: true, showIf: v => v.rtf !== 'nao',
       hint: 'Variáveis: {data} (14/12/2026), {paginas} (101-103), {protocolo}. Vazio = sem linha final.' },
     { id: 'listas', label: 'Lista de protocolos', type: 'select', default: 'ambos', choices: [['ambos', 'CSV (Excel) e TXT'], ['csv', 'Só CSV (Excel)'], ['txt', 'Só TXT'], ['nenhuma', 'Não gerar']] },
     { id: 'nomeArq', label: 'Nome dos arquivos', type: 'text', default: 'DOE_{data}_p.{paginas}_{comentario}', advanced: true, showIf: v => v.saida === 'separados',
@@ -191,13 +189,37 @@ App.register({
       'Nenhum comentário com texto foi encontrado neste PDF.', el('br'), 'Marcações sem texto (só realce ou sublinhado) são ignoradas.');
 
     const tbody = el('tbody');
+    // campos do Folio (cabeçalho, origem, título): sugeridos a partir do texto do ato, editáveis
+    const d = await entry.js();
+    const folioFields = r => {
+      const f = r.folio ||= { cabecalho: '', origem: '', titulo: '', carregando: true };
+      const inp = (k, ph, cls, area) => el(area ? 'textarea' : 'input', { class: 'ffield ' + (cls || ''), value: f[k], rows: area ? 2 : null, placeholder: f.carregando ? 'carregando…' : ph,
+        oninput: ev => { f[k] = ev.target.value; f.editado = true; clearResults(); } });
+      return el('div', { class: 'folio' },
+        el('div', { class: 'frow2' }, el('label', {}, 'Cabeçalho', inp('cabecalho', 'Ex: Portaria 236')), el('label', { class: 'or' }, 'Origem', inp('origem', 'SEMA'))),
+        el('label', {}, 'Título', inp('titulo', 'Ex: Portaria SEMA N. 236, de 4 de dezembro de 2026.', '', true)),
+        f.erro && el('div', { class: 'dsub warn' }, f.erro));
+    };
+    (async () => {
+      for (const r of rows) {
+        if (!r.protocolo) { r.folio = { cabecalho: '', origem: r.orgao, titulo: '', erro: 'Sem protocolo: preencha os campos à mão.' }; continue; }
+        try {
+          const info = await doeActInfo(d, r, data);
+          r.info = info;
+          const old = r.folio || {};
+          if (!old.editado) r.folio = { cabecalho: info ? info.cabecalho : '', origem: info ? info.origem : r.orgao, titulo: info ? info.titulo : '', erro: info ? '' : 'Texto do ato não encontrado no PDF.' };
+        } catch (err) { r.folio = { cabecalho: '', origem: r.orgao, titulo: '', erro: 'Erro ao ler o ato: ' + err.message }; }
+        draw();
+      }
+    })();
     const draw = () => tbody.replaceChildren(...rows.map(r => {
       const copyBtn = el('button', { class: 'btn sec mini', title: 'Copiar protocolo', disabled: !r.protocolo, onclick: ev => copyText(r.protocolo).then(() => flash(ev.target, '✓')) }, '⧉');
       const doeBtn = el('a', { class: 'btn sec mini doe' + (r.protocolo ? '' : ' disabled'), title: 'Abrir no site do Diário Oficial', target: '_blank', rel: 'noopener', href: r.protocolo ? DOE_BUSCA(r.protocolo) : null }, 'DOE ↗');
       return el('tr', { class: r.use ? '' : 'off' },
         el('td', {}, el('input', { type: 'checkbox', checked: r.use, onchange: ev => { r.use = ev.target.checked; ev.target.closest('tr').classList.toggle('off', !r.use); clearResults(); } })),
         el('td', { class: 'dcom' }, r.comment, el('div', { class: 'dsub' }, `${r.author || 'sem autor'} · página ${r.page}`,
-          opts.saida !== 'lista' && doeSemPdf(r, opts) && el('span', { class: 'tag' }, 'sem PDF'))),
+          opts.saida !== 'lista' && doeSemPdf(r, opts) && el('span', { class: 'tag' }, 'sem PDF')),
+          opts.rtf !== 'nao' && !doeSemPdf(r, opts) && folioFields(r)),
         el('td', {}, el('div', { class: 'dprot' },
           el('input', { class: 'ffield mono', value: r.protocolo, placeholder: 'não encontrado', oninput: ev => { r.protocolo = ev.target.value.trim(); copyBtn.disabled = !r.protocolo; doeBtn.classList.toggle('disabled', !r.protocolo); if (r.protocolo) doeBtn.href = DOE_BUSCA(r.protocolo); else doeBtn.removeAttribute('href'); clearResults(); } }), copyBtn, doeBtn)),
         el('td', {}, el('input', { class: 'ffield mono pg', value: r.range, title: r.auto ? 'Detectado pelo próximo protocolo (o comentário não informa as páginas)' : 'Tirado do comentário',
@@ -239,21 +261,27 @@ App.register({
       return doc;
     };
     const itemsOf = r => Util.parsePages(r.range, total).map(n => ({ entry: e, pageNo: n, rot: 0 }));
-    // RTF para o Folio (um por comentário que gera PDF)
+    // RTF para o Folio
     const rtfNames = new Map();
-    if (v.rtf) {
+    if (v.rtf && v.rtf !== 'nao') {
       const d = await e.js();
       const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';
       const alvo = sel.filter(r => !doeSemPdf(r, v));
+      let doc = new FolioRtf();
       for (let i = 0; i < alvo.length; i++) {
         const r = alvo[i];
         progress(i, alvo.length, `Montando RTF: ${r.comment}…`);
-        const blob = await doeActRtf(d, r, data, v.rodape, v.titulo);
-        if (!blob) continue;
-        const name = doeFileName(pattern, r, data, Util.pad(i + 1, String(alvo.length).length)) + '.rtf';
-        rtfNames.set(r, name);
-        files.push({ name, blob });
+        const info = r.info || await doeActInfo(d, r, data);
+        if (!info) continue;
+        const f = r.folio || {};
+        doc.addAct({ cabecalho: f.cabecalho ?? info.cabecalho, origem: f.origem ?? info.origem, titulo: f.titulo ?? info.titulo, data,
+          paras: info.paras, tituloIndex: info.tituloIndex, rodape: doeRodape(v.rodape, r, data) });
+        if (v.rtf === 'separados') {
+          const name = doeFileName(pattern, r, data, Util.pad(i + 1, String(alvo.length).length)) + '.rtf';
+          files.push({ name, blob: doc.toBlob() }); rtfNames.set(r, name); doc = new FolioRtf();
+        } else rtfNames.set(r, base + '_folio.rtf');
       }
+      if (v.rtf === 'unico' && rtfNames.size) files.push({ name: base + '_folio.rtf', blob: doc.toBlob() });
     }
     if (v.saida === 'separados') {
       const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';
@@ -296,7 +324,7 @@ App.register({
     }
     if (!files.length) throw new Error('Nada para gerar: escolha uma lista ou um tipo de PDF.');
     const semProt = sel.filter(r => !r.protocolo).length;
-    const semRtf = v.rtf ? sel.filter(r => !doeSemPdf(r, v) && !rtfNames.has(r)).length : 0;
+    const semRtf = v.rtf && v.rtf !== 'nao' ? sel.filter(r => !doeSemPdf(r, v) && !rtfNames.has(r)).length : 0;
     files.sort((a, b) => (a.name > b.name) - (a.name < b.name));
     return { files, zipName: base + '_recortes', note: [semProt ? `${semProt} comentário(s) sem protocolo encontrado.` : '', semRtf ? `${semRtf} RTF não gerado(s): texto do ato não encontrado.` : ''].filter(Boolean).join(' ') };
   },
