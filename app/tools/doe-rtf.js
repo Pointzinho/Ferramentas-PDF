@@ -468,6 +468,8 @@ function doeJuntarAssinaturas(paras) {
   return out;
 }
 
+const paraTextoCurto = p => (p.parts || []).map(x => x.br ? ' ' : x.text).join('').trim().length < 160;
+
 /* ---------- RTF ---------- */
 const CP1252 = { '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a, '‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e,
   '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '˜': 0x98, '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f };
@@ -507,17 +509,22 @@ class FolioRtf {
     let o = `\\pard\\plain \\s1 ${NDOC} {\\b\\f0\\fs24 ${rtfEsc(cabecalho || '')}\\tab Data de Publica\\'e7\\'e3o no DO ${rtfEsc(dt)}\\line Origem ${rtfEsc(origem || '')} \\line ${bk}\\par }\n`;
     if (titulo) o += `\\pard \\s38 \\qc\\sl240\\slmult1\\sa200 {\\b${CH}\\fs32 ${rtfEsc(titulo)}\\par }\n`;
     paras = doeJuntarAssinaturas(paras);
+    let anexoAnterior = false;
     paras.forEach((p, i) => {
+      const eraAnexo = anexoAnterior; anexoAnterior = false;
       if (p.pular) return;
       if (i === tituloIndex && titulo) return; // título do DOE substituído pelo título padronizado
       if (p.table) { o += this.table(p.table); return; }
       if (p.blankBefore && i > 0 && !(i === tituloIndex + 1 && titulo)) o += BODY + '\\par\n';
       if (p.center) {
         const k = doeTipoCentral(p);
+        const anexoAnterior_ = eraAnexo && k !== 'assinatura' && paraTextoCurto(p);
         if (k === 'assinatura') o += `\\pard \\s12 \\qc ${this.runs(p.parts)}\\par\n`;
-        else if (k === 'anexo') o += `\\pard \\s11 \\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`;
+        else if (k === 'anexo' || anexoAnterior_) o += `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`;
         else o += `\\pard \\qc\\sl0\\slmult1\\sb0\\sa0 ${this.runs(p.parts)}\\par\n`;
+        if (k === 'anexo') anexoAnterior = true;
       }
+      else if (doeTipoCentral(p) === 'anexo' && paraTextoCurto(p)) { o += `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`; anexoAnterior = true; }
       else if (p.assinatura || doeEhAssinatura(p)) o += `\\pard \\s12 \\qc ${this.runs(p.parts)}\\par\n`; // base: assinatura sempre no estilo Assinatura, centralizada
       else o += BODY + this.runs(p.parts) + '\\par\n';
     });
