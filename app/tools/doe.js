@@ -102,8 +102,48 @@ async function doeAnalyze(entry, onProgress) {
       rows.push({ id: rows.length + 1, use: true, page: n, kind: a.subtype, author, comment: c.text, orgao: c.orgao, protocolo: prot ? prot.num : '', range: from === to ? String(from) : `${from}-${to}`, auto });
     }
   }
-  return { rows, pages: d.numPages };
+  return { rows, pages: d.numPages, data: await doeDate(d, entry.name) };
 }
+
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+/** Data da edição ("14-12-2026"): cabeçalho da 1ª página ou, se não achar, o nome do arquivo. */
+async function doeDate(d, fileName) {
+  for (let n = 1; n <= Math.min(3, d.numPages); n++) {
+    for (const l of await doeLines(await d.getPage(n))) {
+      const m = /(\d{1,2})\s+de\s+([a-zç]+)\s+de\s+(\d{4})/i.exec(l.text);
+      const mes = m && MESES.indexOf(m[2].toLowerCase()) + 1;
+      if (mes) return `${Util.pad(m[1], 2)}-${Util.pad(mes, 2)}-${m[3]}`;
+    }
+  }
+  const f = /(\d{2})[-_.](\d{2})[-_.](\d{4})/.exec(fileName);
+  return f ? `${f[1]}-${f[2]}-${f[3]}` : '';
+}
+
+/** Texto para nome de arquivo no padrão do setor: sem acentos, espaços viram "_". */
+function doeSlug(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\\/]/g, '-').replace(/\s+[-–]\s+/g, '_').replace(/[ºª°]/g, '')
+    .replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_').replace(/^[_.-]+|[_.-]+$/g, '');
+}
+/** Monta o nome: DOE_{data}_p.{paginas}_{comentario} */
+function doeFileName(pattern, r, data, n) {
+  const [a, b] = String(r.range).split(/\s*-\s*/).map(x => parseInt(x, 10));
+  const pag = Util.pad(a, 3) + (b && b !== a ? '-' + Util.pad(b, 3) : '');
+  const semPag = r.comment.replace(/\s*\(\s*p[^)]*\)/i, '');
+  const vars = {
+    data, paginas: pag, protocolo: r.protocolo, orgao: doeSlug(r.orgao), n,
+    comentario: doeSlug(semPag.replace(/\s+[-–]\s+Base\s+Access\s*$/i, '')),
+    descricao: doeSlug(semPag.replace(/\s+[-–]\s+Base\s+Access\s*$/i, '').replace(/^[^-–]+[-–]\s*/, '')),
+    original: doeSlug(r.comment),
+  };
+  const out = String(pattern || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+  return Util.sanitize(out.replace(/_+/g, '_').replace(/^_|_$/g, '')) || 'DOE_' + n;
+}
+
+const DOE_BUSCA = prot => {
+  const d = new Date(), hoje = `${d.getFullYear()}-${Util.pad(d.getMonth() + 1, 2)}-${Util.pad(d.getDate(), 2)}`;
+  return `https://diariooficial.rs.gov.br/resultado?dataIni=1935-06-01&dataFim=${hoje}&tipoDiario=doe&queryString=${encodeURIComponent(prot)}&forceFilter=true&page=1`;
+};
 
 function copyText(t) {
   if (navigator.clipboard && window.isSecureContext !== false) return navigator.clipboard.writeText(t).catch(() => legacyCopy(t));
@@ -121,27 +161,28 @@ App.register({
   accept: 'pdf', multiple: false, workspace: 'custom', action: 'Gerar PDFs',
   options: [
     { id: 'saida', label: 'Resultado', type: 'select', default: 'separados', choices: [['separados', 'Um PDF por comentário'], ['unico', 'Um PDF com todos'], ['lista', 'Só a lista de protocolos']] },
-    { id: 'lista', label: 'Incluir lista de protocolos (.csv para Excel)', type: 'checkbox', default: true, showIf: v => v.saida !== 'lista' },
-    { id: 'padrao', label: 'Nome dos arquivos', type: 'text', default: '{comentario}', advanced: true, showIf: v => v.saida === 'separados',
-      hint: 'Variáveis: {comentario}, {protocolo}, {orgao}, {paginas}, {n}. Barras "/" viram "-".' },
+    { id: 'listas', label: 'Lista de protocolos', type: 'select', default: 'ambos', choices: [['ambos', 'CSV (Excel) e TXT'], ['csv', 'Só CSV (Excel)'], ['txt', 'Só TXT'], ['nenhuma', 'Não gerar']] },
+    { id: 'nomeArq', label: 'Nome dos arquivos', type: 'text', default: 'DOE_{data}_p.{paginas}_{comentario}', advanced: true, showIf: v => v.saida === 'separados',
+      hint: 'Variáveis: {data} (14-12-2026), {paginas} (101-103), {comentario} (sem o "(p. …)"), {descricao} (sem o órgão), {orgao}, {protocolo}, {n}.' },
     { id: 'semComentarios', label: 'Tirar os comentários dos PDFs gerados', type: 'checkbox', default: false, advanced: true, showIf: v => v.saida !== 'lista' },
   ],
   async renderWork({ entry, state, clearResults, setStatus }) {
     setStatus('Lendo comentários…');
-    const { rows, pages } = await doeAnalyze(entry, (n, t) => setStatus(`Lendo comentários… página ${n} de ${t}`));
+    const { rows, pages, data } = await doeAnalyze(entry, (n, t) => setStatus(`Lendo comentários… página ${n} de ${t}`));
     setStatus(rows.length ? '' : '');
-    state.custom = { rows, pages };
+    state.custom = { rows, pages, data };
     if (!rows.length) return el('div', { class: 'empty-note', style: { padding: '30px', textAlign: 'center' } },
       'Nenhum comentário com texto foi encontrado neste PDF.', el('br'), 'Marcações sem texto (só realce ou sublinhado) são ignoradas.');
 
     const tbody = el('tbody');
     const draw = () => tbody.replaceChildren(...rows.map(r => {
       const copyBtn = el('button', { class: 'btn sec mini', title: 'Copiar protocolo', disabled: !r.protocolo, onclick: ev => copyText(r.protocolo).then(() => flash(ev.target, '✓')) }, '⧉');
+      const doeBtn = el('a', { class: 'btn sec mini doe' + (r.protocolo ? '' : ' disabled'), title: 'Abrir no site do Diário Oficial', target: '_blank', rel: 'noopener', href: r.protocolo ? DOE_BUSCA(r.protocolo) : null }, 'DOE ↗');
       return el('tr', { class: r.use ? '' : 'off' },
         el('td', {}, el('input', { type: 'checkbox', checked: r.use, onchange: ev => { r.use = ev.target.checked; ev.target.closest('tr').classList.toggle('off', !r.use); clearResults(); } })),
         el('td', { class: 'dcom' }, r.comment, el('div', { class: 'dsub' }, `${r.author || 'sem autor'} · página ${r.page}`)),
         el('td', {}, el('div', { class: 'dprot' },
-          el('input', { class: 'ffield mono', value: r.protocolo, placeholder: 'não encontrado', oninput: ev => { r.protocolo = ev.target.value.trim(); copyBtn.disabled = !r.protocolo; clearResults(); } }), copyBtn)),
+          el('input', { class: 'ffield mono', value: r.protocolo, placeholder: 'não encontrado', oninput: ev => { r.protocolo = ev.target.value.trim(); copyBtn.disabled = !r.protocolo; doeBtn.classList.toggle('disabled', !r.protocolo); if (r.protocolo) doeBtn.href = DOE_BUSCA(r.protocolo); else doeBtn.removeAttribute('href'); clearResults(); } }), copyBtn, doeBtn)),
         el('td', {}, el('input', { class: 'ffield mono pg', value: r.range, title: r.auto ? 'Detectado pelo próximo protocolo (o comentário não informa as páginas)' : 'Tirado do comentário',
           oninput: ev => { r.range = ev.target.value; r.auto = false; clearResults(); } }), r.auto && el('div', { class: 'dsub warn' }, 'detectado')));
     }));
@@ -152,7 +193,7 @@ App.register({
     } }, 'Copiar todos os protocolos');
     return el('div', {},
       el('div', { class: 'bar', style: { marginBottom: '8px' } },
-        el('span', { class: 'info' }, `${rows.length} comentário(s) em ${pages} páginas · confira protocolo e páginas antes de gerar`),
+        el('span', { class: 'info' }, `DOE de ${data ? data.replace(/-/g, '/') : '?'} · ${rows.length} comentário(s) em ${pages} páginas · confira protocolo e páginas antes de gerar`),
         el('span', { class: 'sp' }), all),
       el('div', { class: 'dwrap' }, el('table', { class: 'dtable' },
         el('thead', {}, el('tr', {}, el('th', {}, ''), el('th', {}, 'Comentário'), el('th', {}, 'Protocolo'), el('th', {}, 'Páginas'))),
@@ -168,9 +209,9 @@ App.register({
     }
   },
   async run({ entries, vals: v, state, progress, cache }) {
-    const e = entries[0], total = state.custom.pages;
+    const e = entries[0], total = state.custom.pages, data = state.custom.data;
     const sel = state.custom.rows.filter(r => r.use);
-    const clean = s => Util.sanitize(String(s).replace(/[\\/]/g, '-'));
+    const base = data ? 'DOE_' + data : Util.sanitize(Util.baseName(e.name));
     const files = [];
     const names = new Map();
     const strip = async doc => {
@@ -181,29 +222,44 @@ App.register({
     };
     const itemsOf = r => Util.parsePages(r.range, total).map(n => ({ entry: e, pageNo: n, rot: 0 }));
     if (v.saida === 'separados') {
+      const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';
       for (let i = 0; i < sel.length; i++) {
         const r = sel[i];
         progress(i, sel.length, `Recortando ${r.comment}…`);
-        let name = Util.fillName(String(v.padrao || '{comentario}').replace(/\{(comentario|protocolo|orgao|paginas)\}/g, (m, k) => clean(k === 'comentario' ? r.comment : k === 'protocolo' ? r.protocolo : k === 'orgao' ? r.orgao : 'p' + r.range)), { n: Util.pad(i + 1, String(sel.length).length) });
-        names.set(r, name + '.pdf');
-        files.push({ name: name + '.pdf', blob: await Pdf.save(await strip(await Pdf.build(itemsOf(r), cache))) });
+        const name = doeFileName(pattern, r, data, Util.pad(i + 1, String(sel.length).length)) + '.pdf';
+        names.set(r, name);
+        files.push({ name, blob: await Pdf.save(await strip(await Pdf.build(itemsOf(r), cache))) });
       }
     } else if (v.saida === 'unico') {
       progress(0, 1, 'Montando PDF…');
       const seen = new Set(), items = [];
       for (const r of sel) for (const it of itemsOf(r)) if (!seen.has(it.pageNo)) { seen.add(it.pageNo); items.push(it); }
       items.sort((a, b) => a.pageNo - b.pageNo);
-      const name = clean(Util.baseName(e.name)) + '_comentados.pdf';
+      const name = base + '_comentados.pdf';
       sel.forEach(r => names.set(r, name));
       files.push({ name, blob: await Pdf.save(await strip(await Pdf.build(items, cache))) });
     }
-    if (v.saida === 'lista' || v.lista) {
+    const listas = v.saida === 'lista' && v.listas === 'nenhuma' ? 'ambos' : v.listas;
+    const comArq = v.saida !== 'lista';
+    if (listas === 'csv' || listas === 'ambos') {
       const q = s => '"' + String(s ?? '').replace(/"/g, '""') + '"';
-      const head = ['Comentário', 'Órgão', 'Protocolo', 'Páginas', 'Autor'].concat(v.saida === 'lista' ? [] : ['Arquivo']);
-      const lines = [head.map(q).join(';')].concat(sel.map(r => [r.comment, r.orgao, r.protocolo ? '="' + r.protocolo + '"' : '', r.range, r.author].concat(v.saida === 'lista' ? [] : [names.get(r)]).map(q).join(';')));
-      files.push({ name: clean(Util.baseName(e.name)) + '_protocolos.csv', blob: new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }) });
+      const head = ['Comentário', 'Órgão', 'Protocolo', 'Páginas', 'Autor', 'Link DOE'].concat(comArq ? ['Arquivo'] : []);
+      const lines = [head.map(q).join(';')].concat(sel.map(r => [r.comment, r.orgao, r.protocolo ? '="' + r.protocolo + '"' : '', r.range, r.author, r.protocolo ? DOE_BUSCA(r.protocolo) : '']
+        .concat(comArq ? [names.get(r)] : []).map(q).join(';')));
+      files.push({ name: base + '_protocolos.csv', blob: new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }) });
     }
+    if (listas === 'txt' || listas === 'ambos') {
+      const out = [`Diário Oficial ${data ? data.replace(/-/g, '/') : ''} · ${sel.length} ato(s) comentado(s)`, ''];
+      for (const r of sel) {
+        out.push(r.protocolo || '(protocolo não encontrado)', `  ${r.comment}`, `  Páginas: ${r.range}` + (comArq ? `  ·  Arquivo: ${names.get(r)}` : ''));
+        if (r.protocolo) out.push(`  ${DOE_BUSCA(r.protocolo)}`);
+        out.push('');
+      }
+      out.push('Só os números:', ...sel.filter(r => r.protocolo).map(r => r.protocolo));
+      files.push({ name: base + '_protocolos.txt', blob: new Blob(['﻿' + out.join('\r\n')], { type: 'text/plain;charset=utf-8' }) });
+    }
+    if (!files.length) throw new Error('Nada para gerar: escolha uma lista ou um tipo de PDF.');
     const semProt = sel.filter(r => !r.protocolo).length;
-    return { files, zipName: Util.baseName(e.name) + '_recortes', note: semProt ? `${semProt} comentário(s) sem protocolo encontrado.` : '' };
+    return { files, zipName: base + '_recortes', note: semProt ? `${semProt} comentário(s) sem protocolo encontrado.` : '' };
   },
 });
