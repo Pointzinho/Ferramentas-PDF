@@ -144,6 +144,7 @@ function openTool(tool, root) {
     refreshVisibility();
     clearResults();
     if (tool.workspace === 'preview') schedulePreview(id);
+    if (st.custom && st.custom.redraw) st.custom.redraw();
     if (tool.onOption) tool.onOption(id, vals, api);
   }
   function renderOptions() {
@@ -391,7 +392,7 @@ function openTool(tool, root) {
       el('button', { class: 'btn sec', onclick: () => { st.entries = []; st.custom = null; clearResults(); renderWork(); } }, 'Limpar'),
       el('span', { class: 'sp' }), el('span', { class: 'info' }, st.entries[0].name));
     work.replaceChildren(bar, el('div', { class: 'empty-note' }, 'Carregando…'));
-    try { work.replaceChildren(bar, await tool.renderWork({ entry: st.entries[0], state: st, clearResults, setStatus })); }
+    try { work.replaceChildren(bar, await tool.renderWork({ entry: st.entries[0], state: st, vals, clearResults, setStatus })); }
     catch (err) { work.replaceChildren(bar); setStatus(err.message, true); }
   }
 

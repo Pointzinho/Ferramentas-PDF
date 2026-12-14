@@ -140,6 +140,14 @@ function doeFileName(pattern, r, data, n) {
   return Util.sanitize(out.replace(/_+/g, '_').replace(/^_|_$/g, '')) || 'DOE_' + n;
 }
 
+/** Comentários que não precisam de PDF (ex.: Afastamento/Afastamentos). */
+const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function doeSemPdf(r, v) {
+  const keys = String(v.semPdf || '').split(/[,;]/).map(k => semAcento(k).trim()).filter(Boolean);
+  const c = semAcento(r.comment);
+  return keys.some(k => c.includes(k));
+}
+
 const DOE_BUSCA = prot => {
   const d = new Date(), hoje = `${d.getFullYear()}-${Util.pad(d.getMonth() + 1, 2)}-${Util.pad(d.getDate(), 2)}`;
   return `https://diariooficial.rs.gov.br/resultado?dataIni=1935-06-01&dataFim=${hoje}&tipoDiario=doe&queryString=${encodeURIComponent(prot)}&forceFilter=true&page=1`;
@@ -161,12 +169,14 @@ App.register({
   accept: 'pdf', multiple: false, workspace: 'custom', action: 'Gerar PDFs',
   options: [
     { id: 'saida', label: 'Resultado', type: 'select', default: 'separados', choices: [['separados', 'Um PDF por comentário'], ['unico', 'Um PDF com todos'], ['lista', 'Só a lista de protocolos']] },
+    { id: 'semPdf', label: 'Não gerar PDF para comentários com', type: 'text', default: 'Afastamento', showIf: v => v.saida !== 'lista',
+      hint: 'Palavras separadas por vírgula (maiúsculas e acentos não importam). Eles continuam na lista de protocolos.' },
     { id: 'listas', label: 'Lista de protocolos', type: 'select', default: 'ambos', choices: [['ambos', 'CSV (Excel) e TXT'], ['csv', 'Só CSV (Excel)'], ['txt', 'Só TXT'], ['nenhuma', 'Não gerar']] },
     { id: 'nomeArq', label: 'Nome dos arquivos', type: 'text', default: 'DOE_{data}_p.{paginas}_{comentario}', advanced: true, showIf: v => v.saida === 'separados',
       hint: 'Variáveis: {data} (14-12-2026), {paginas} (101-103), {comentario} (sem o "(p. …)"), {descricao} (sem o órgão), {orgao}, {protocolo}, {n}.' },
     { id: 'semComentarios', label: 'Tirar os comentários dos PDFs gerados', type: 'checkbox', default: false, advanced: true, showIf: v => v.saida !== 'lista' },
   ],
-  async renderWork({ entry, state, clearResults, setStatus }) {
+  async renderWork({ entry, state, vals: opts, clearResults, setStatus }) {
     setStatus('Lendo comentários…');
     const { rows, pages, data } = await doeAnalyze(entry, (n, t) => setStatus(`Lendo comentários… página ${n} de ${t}`));
     setStatus(rows.length ? '' : '');
@@ -180,13 +190,15 @@ App.register({
       const doeBtn = el('a', { class: 'btn sec mini doe' + (r.protocolo ? '' : ' disabled'), title: 'Abrir no site do Diário Oficial', target: '_blank', rel: 'noopener', href: r.protocolo ? DOE_BUSCA(r.protocolo) : null }, 'DOE ↗');
       return el('tr', { class: r.use ? '' : 'off' },
         el('td', {}, el('input', { type: 'checkbox', checked: r.use, onchange: ev => { r.use = ev.target.checked; ev.target.closest('tr').classList.toggle('off', !r.use); clearResults(); } })),
-        el('td', { class: 'dcom' }, r.comment, el('div', { class: 'dsub' }, `${r.author || 'sem autor'} · página ${r.page}`)),
+        el('td', { class: 'dcom' }, r.comment, el('div', { class: 'dsub' }, `${r.author || 'sem autor'} · página ${r.page}`,
+          opts.saida !== 'lista' && doeSemPdf(r, opts) && el('span', { class: 'tag' }, 'sem PDF'))),
         el('td', {}, el('div', { class: 'dprot' },
           el('input', { class: 'ffield mono', value: r.protocolo, placeholder: 'não encontrado', oninput: ev => { r.protocolo = ev.target.value.trim(); copyBtn.disabled = !r.protocolo; doeBtn.classList.toggle('disabled', !r.protocolo); if (r.protocolo) doeBtn.href = DOE_BUSCA(r.protocolo); else doeBtn.removeAttribute('href'); clearResults(); } }), copyBtn, doeBtn)),
         el('td', {}, el('input', { class: 'ffield mono pg', value: r.range, title: r.auto ? 'Detectado pelo próximo protocolo (o comentário não informa as páginas)' : 'Tirado do comentário',
           oninput: ev => { r.range = ev.target.value; r.auto = false; clearResults(); } }), r.auto && el('div', { class: 'dsub warn' }, 'detectado')));
     }));
     draw();
+    state.custom.redraw = draw;
     const all = el('button', { class: 'btn sec', onclick: ev => {
       const t = rows.filter(r => r.use && r.protocolo).map(r => r.protocolo).join('\n');
       copyText(t).then(() => flash(ev.target, 'Protocolos copiados!'));
@@ -225,6 +237,7 @@ App.register({
       const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';
       for (let i = 0; i < sel.length; i++) {
         const r = sel[i];
+        if (doeSemPdf(r, v)) continue;
         progress(i, sel.length, `Recortando ${r.comment}…`);
         const name = doeFileName(pattern, r, data, Util.pad(i + 1, String(sel.length).length)) + '.pdf';
         names.set(r, name);
@@ -233,10 +246,11 @@ App.register({
     } else if (v.saida === 'unico') {
       progress(0, 1, 'Montando PDF…');
       const seen = new Set(), items = [];
-      for (const r of sel) for (const it of itemsOf(r)) if (!seen.has(it.pageNo)) { seen.add(it.pageNo); items.push(it); }
+      for (const r of sel) if (!doeSemPdf(r, v)) for (const it of itemsOf(r)) if (!seen.has(it.pageNo)) { seen.add(it.pageNo); items.push(it); }
       items.sort((a, b) => a.pageNo - b.pageNo);
       const name = base + '_comentados.pdf';
-      sel.forEach(r => names.set(r, name));
+      sel.forEach(r => { if (!doeSemPdf(r, v)) names.set(r, name); });
+      if (!items.length) throw new Error('Todos os comentários marcados estão na lista "Não gerar PDF".');
       files.push({ name, blob: await Pdf.save(await strip(await Pdf.build(items, cache))) });
     }
     const listas = v.saida === 'lista' && v.listas === 'nenhuma' ? 'ambos' : v.listas;
@@ -245,13 +259,13 @@ App.register({
       const q = s => '"' + String(s ?? '').replace(/"/g, '""') + '"';
       const head = ['Comentário', 'Órgão', 'Protocolo', 'Páginas', 'Autor', 'Link DOE'].concat(comArq ? ['Arquivo'] : []);
       const lines = [head.map(q).join(';')].concat(sel.map(r => [r.comment, r.orgao, r.protocolo ? '="' + r.protocolo + '"' : '', r.range, r.author, r.protocolo ? DOE_BUSCA(r.protocolo) : '']
-        .concat(comArq ? [names.get(r)] : []).map(q).join(';')));
+        .concat(comArq ? [names.get(r) || '(sem PDF)'] : []).map(q).join(';')));
       files.push({ name: base + '_protocolos.csv', blob: new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }) });
     }
     if (listas === 'txt' || listas === 'ambos') {
       const out = [`Diário Oficial ${data ? data.replace(/-/g, '/') : ''} · ${sel.length} ato(s) comentado(s)`, ''];
       for (const r of sel) {
-        out.push(r.protocolo || '(protocolo não encontrado)', `  ${r.comment}`, `  Páginas: ${r.range}` + (comArq ? `  ·  Arquivo: ${names.get(r)}` : ''));
+        out.push(r.protocolo || '(protocolo não encontrado)', `  ${r.comment}`, `  Páginas: ${r.range}` + (comArq ? `  ·  Arquivo: ${names.get(r) || '(sem PDF)'}` : ''));
         if (r.protocolo) out.push(`  ${DOE_BUSCA(r.protocolo)}`);
         out.push('');
       }
