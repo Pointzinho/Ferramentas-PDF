@@ -21,36 +21,65 @@ async function doePageRects(pg) {
   const mul = (A, B) => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3],
     A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
   const pt = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
-  let ctm = [1, 0, 0, 1, 0, 0], fill = [0, 0, 0], pending = [];
+  let ctm = [1, 0, 0, 1, 0, 0], fill = [0, 0, 0], stroke = [0, 0, 0];
+  let subs = [], cur = null; // subcaminhos (pontos já transformados)
   const stack = [], rects = [];
+  const bbox = pts => { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; };
+  // um subcaminho de 4 cantos alinhados aos eixos é um retângulo (tabelas desenhadas com m/l/h em vez de "re")
+  const asRect = pts => {
+    let q = pts.slice(); if (q.length > 4 && Math.abs(q[0][0] - q[q.length - 1][0]) < 0.01 && Math.abs(q[0][1] - q[q.length - 1][1]) < 0.01) q.pop();
+    if (q.length !== 4) return null;
+    for (let i = 0; i < 4; i++) { const A = q[i], B = q[(i + 1) % 4]; if (Math.abs(A[0] - B[0]) > 0.05 && Math.abs(A[1] - B[1]) > 0.05) return null; }
+    return bbox(q);
+  };
+  const flush = kind => {
+    if (cur) subs.push(cur); cur = null;
+    for (const sp of subs) {
+      if (kind === 'fill') {
+        const r = asRect(sp.pts) || (sp.pts.length === 2 ? bbox(sp.pts) : null);
+        if (r) rects.push({ ...r, fill: fill.slice(), kind: 'fill' });
+      } else {
+        const pts = sp.closed && sp.pts.length > 2 ? sp.pts.concat([sp.pts[0]]) : sp.pts;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const A = pts[i], B = pts[i + 1];
+          if (Math.abs(A[0] - B[0]) < 0.3 || Math.abs(A[1] - B[1]) < 0.3) rects.push({ ...bbox([A, B]), fill: stroke.slice(), kind: 'line' });
+        }
+      }
+    }
+    subs = [];
+  };
   for (let i = 0; i < ol.fnArray.length; i++) {
     const fn = ol.fnArray[i], a = ol.argsArray[i];
-    if (fn === OPS.save) stack.push([ctm, fill]);
-    else if (fn === OPS.restore) { const s = stack.pop(); if (s) [ctm, fill] = s; }
+    if (fn === OPS.save) stack.push([ctm, fill, stroke]);
+    else if (fn === OPS.restore) { const s = stack.pop(); if (s) [ctm, fill, stroke] = s; }
     else if (fn === OPS.transform) ctm = mul(ctm, a);
     else if (fn === OPS.setFillRGBColor) fill = [a[0], a[1], a[2]];
+    else if (fn === OPS.setStrokeRGBColor) stroke = [a[0], a[1], a[2]];
+    else if (fn === OPS.setFillGray) fill = [a[0] * 255, a[0] * 255, a[0] * 255];
+    else if (fn === OPS.setStrokeGray) stroke = [a[0] * 255, a[0] * 255, a[0] * 255];
     else if (fn === OPS.constructPath) {
       const [ops, coords] = a;
       let k = 0;
       for (const op of ops) {
         if (op === OPS.rectangle) {
           const [x, y, w, h] = coords.slice(k, k + 4); k += 4;
-          const p1 = pt(ctm, x, y), p2 = pt(ctm, x + w, y + h);
-          pending.push({ x0: Math.min(p1[0], p2[0]), x1: Math.max(p1[0], p2[0]), y0: Math.min(p1[1], p2[1]), y1: Math.max(p1[1], p2[1]) });
-        } else if (op === OPS.moveTo || op === OPS.lineTo) k += 2;
-        else if (op === OPS.curveTo) k += 6;
-        else if (op === OPS.curveTo2 || op === OPS.curveTo3) k += 4;
+          if (cur) subs.push(cur);
+          const p = [pt(ctm, x, y), pt(ctm, x + w, y), pt(ctm, x + w, y + h), pt(ctm, x, y + h)];
+          subs.push({ pts: p, closed: true }); cur = null;
+        } else if (op === OPS.moveTo) {
+          if (cur) subs.push(cur);
+          cur = { pts: [pt(ctm, coords[k], coords[k + 1])], closed: false }; k += 2;
+        } else if (op === OPS.lineTo) {
+          if (!cur) cur = { pts: [], closed: false };
+          cur.pts.push(pt(ctm, coords[k], coords[k + 1])); k += 2;
+        } else if (op === OPS.closePath) { if (cur) { cur.closed = true; subs.push(cur); cur = null; } }
+        else if (op === OPS.curveTo) { k += 6; if (cur) cur.curve = true; }
+        else if (op === OPS.curveTo2 || op === OPS.curveTo3) { k += 4; if (cur) cur.curve = true; }
       }
-    } else if (fn === OPS.fill || fn === OPS.eoFill || fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
-      for (const r of pending) rects.push({ ...r, fill: fill.slice(), kind: 'fill' });
-      pending = [];
-    } else if (fn === OPS.stroke || fn === OPS.closeStroke) {
-      for (const r of pending) {
-        rects.push({ x0: r.x0, x1: r.x1, y0: r.y0, y1: r.y0, fill: [0, 0, 0], kind: 'line' }, { x0: r.x0, x1: r.x1, y0: r.y1, y1: r.y1, fill: [0, 0, 0], kind: 'line' },
-          { x0: r.x0, x1: r.x0, y0: r.y0, y1: r.y1, fill: [0, 0, 0], kind: 'line' }, { x0: r.x1, x1: r.x1, y0: r.y0, y1: r.y1, fill: [0, 0, 0], kind: 'line' });
-      }
-      pending = [];
-    } else if (fn === OPS.endPath) pending = [];
+    } else if (fn === OPS.fill || fn === OPS.eoFill) flush('fill');
+    else if (fn === OPS.fillStroke || fn === OPS.eoFillStroke || fn === OPS.closeFillStroke || fn === OPS.closeEOFillStroke) { const keep = subs.concat(cur ? [cur] : []); flush('fill'); subs = keep; flush('stroke'); }
+    else if (fn === OPS.stroke || fn === OPS.closeStroke) flush('stroke');
+    else if (fn === OPS.endPath) { subs = []; cur = null; }
   }
   return rects;
 }
@@ -101,10 +130,13 @@ function doeItemsToLines(items, H) {
 /** Monta tabelas a partir das linhas finas desenhadas (bordas de células). */
 function doeTables(rects, items, H) {
   const thin = 1.6;
-  const hs = rects.filter(r => r.y1 - r.y0 <= thin && r.x1 - r.x0 > 4 && isDark(r.fill)).map(r => ({ x0: r.x0, x1: r.x1, y: (r.y0 + r.y1) / 2 }));
-  const vs = rects.filter(r => r.x1 - r.x0 <= thin && r.y1 - r.y0 > 4 && isDark(r.fill)).map(r => ({ x: (r.x0 + r.x1) / 2, y0: r.y0, y1: r.y1 }));
+  // bordas pontilhadas/tracejadas vêm em pedacinhos: junta os colineares antes
+  const hs = mergeSegs(rects.filter(r => r.y1 - r.y0 <= thin && r.x1 - r.x0 > 0.3 && r.x1 - r.x0 > r.y1 - r.y0 && isDark(r.fill))
+    .map(r => ({ a: r.x0, b: r.x1, c: (r.y0 + r.y1) / 2 }))).filter(h => h.b - h.a > 4).map(h => ({ x0: h.a, x1: h.b, y: h.c }));
+  const vs = mergeSegs(rects.filter(r => r.x1 - r.x0 <= thin && r.y1 - r.y0 > 0.3 && r.y1 - r.y0 > r.x1 - r.x0 && isDark(r.fill))
+    .map(r => ({ a: r.y0, b: r.y1, c: (r.x0 + r.x1) / 2 }))).filter(v => v.b - v.a > 3).map(v => ({ x: v.c, y0: v.a, y1: v.b, joints: v.joints || [] }));
   const fills = rects.filter(r => r.kind === 'fill' && r.x1 - r.x0 > thin && r.y1 - r.y0 > thin && !isWhite(r.fill) && !isDark(r.fill));
-  if (hs.length < 2 || vs.length < 2) return [];
+  if (vs.length < 2) return [];
   // agrupa segmentos que se tocam (união simples)
   const segs = [...hs.map(h => ({ x0: h.x0, x1: h.x1, y0: h.y, y1: h.y, h })), ...vs.map(v => ({ x0: v.x, x1: v.x, y0: v.y0, y1: v.y1, v }))];
   const parent = segs.map((_, i) => i);
@@ -124,16 +156,51 @@ function doeTables(rects, items, H) {
   const tables = [];
   for (const g of groups.values()) {
     const H_ = g.filter(s => s.h).map(s => s.h), V_ = g.filter(s => s.v).map(s => s.v);
-    if (H_.length < 2 || V_.length < 2) continue;
-    const ys = uniq(H_.map(h => h.y)).sort((a, b) => b - a); // de cima para baixo (y do PDF decrescente)
+    if (V_.length < 2 || (H_.length < 2 && V_.length < 6)) continue;
+    // linhas de grade: horizontais desenhadas + pontas dos segmentos verticais
+    // (tabelas só com réguas verticais por linha, como os anexos da CAGE, não têm horizontais no corpo)
+    const ys = uniq(H_.map(h => h.y).concat(V_.flatMap(v => [v.y0, v.y1, ...v.joints])), 1.2).sort((a, b) => b - a); // de cima para baixo
     if (ys.length < 2) continue;
     const left = Math.min(...g.map(s => s.x0)), right = Math.max(...g.map(s => s.x1));
-    const rows = [];
+    // 1) faixas (linhas da tabela) com as divisórias de coluna de cada uma
+    const bands = [];
     for (let i = 0; i < ys.length - 1; i++) {
       const top = ys[i], bot = ys[i + 1], mid = (top + bot) / 2;
       if (top - bot < 3) continue;
-      const xs = uniq(V_.filter(v => v.y0 <= mid && v.y1 >= mid).map(v => v.x)).sort((a, b) => a - b);
-      if (xs.length < 2) continue;
+      // bordas externas: se a régua vertical da ponta faltar, usa a extensão das horizontais
+      const hx = H_.filter(h => Math.abs(h.y - top) < 1.5 || Math.abs(h.y - bot) < 1.5);
+      const ext = hx.length ? [Math.min(...hx.map(h => h.x0)), Math.max(...hx.map(h => h.x1))] : [];
+      const xs = uniq(V_.filter(v => v.y0 <= mid && v.y1 >= mid).map(v => v.x).concat(ext)).sort((a, b) => a - b);
+      const band = items.filter(it => { const cy = it.y + it.size * 0.3; return cy > bot && cy < top && it.str.trim(); });
+      // coluna sem régua na ponta (ex.: coluna de descrição sem borda esquerda): fecha pela posição do texto
+      if (xs.length) {
+        const lx = band.filter(it => it.x + it.w / 2 < xs[0]), rx = band.filter(it => it.x + it.w / 2 > xs[xs.length - 1]);
+        if (lx.length) xs.unshift(Math.min(left, ...lx.map(it => it.x)) - 1);
+        if (rx.length) xs.push(Math.max(right, ...rx.map(it => it.x + it.w)) + 1);
+      }
+      if (xs.length >= 2) bands.push({ top, bot, mid, xs, band });
+    }
+    // 2) colunas sem régua entre si (ex.: "%" e "SALDO"): divide pelo vão vazio que se repete nas linhas
+    const byCell = new Map();
+    bands.forEach((b, bi) => b.xs.forEach((x, c) => { if (c < b.xs.length - 1) { const k = x.toFixed(0) + ':' + b.xs[c + 1].toFixed(0); if (!byCell.has(k)) byCell.set(k, []); byCell.get(k).push([bi, x, b.xs[c + 1]]); } }));
+    for (const list of byCell.values()) {
+      if (list.length < 3) continue;
+      const [, xa, xb] = list[0];
+      const spans = list.map(([bi]) => bands[bi].band.filter(it => { const cx = it.x + it.w / 2; return cx > xa && cx < xb; }).map(it => [it.x, it.x + it.w]));
+      const all = spans.flat().sort((p, q) => p[0] - q[0]);
+      const gaps = []; let end = null;
+      for (const [a, b] of all) { if (end !== null && a - end >= 4) gaps.push([end, a]); end = end === null ? b : Math.max(end, b); }
+      for (const [g0, g1] of gaps) {
+        const g = (g0 + g1) / 2;
+        const both = spans.filter(sp => sp.some(([a, b]) => b <= g0 + 0.5) && sp.some(([a]) => a >= g1 - 0.5)).length;
+        if (both < Math.max(3, list.length * 0.3)) continue;
+        list.forEach(([bi]) => { const b = bands[bi]; if (!b.band.some(it => it.x < g && it.x + it.w > g)) { b.xs.push(g); b.xs.sort((p, q) => p - q); } });
+      }
+    }
+    // 3) células; célula sem borda em cima (quando a linha tem bordas) continua a de cima (mesclada)
+    const rows = [];
+    for (const { top, bot, mid, xs } of bands) {
+      const hTop = H_.filter(h => Math.abs(h.y - top) < 1.5);
       const cells = [];
       for (let c = 0; c < xs.length - 1; c++) {
         const x0 = xs[c], x1 = xs[c + 1];
@@ -141,16 +208,37 @@ function doeTables(rects, items, H) {
         const its = items.filter(it => { const cx = it.x + it.w / 2, cy = it.y + it.size * 0.3; return cx > x0 && cx < x1 && cy > bot && cy < top; });
         const lines = doeItemsToLines(its, H);
         const shade = fills.find(f => f.x0 <= (x0 + x1) / 2 && f.x1 >= (x0 + x1) / 2 && f.y0 <= mid && f.y1 >= mid);
-        cells.push({ x0, x1, text: lines.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim(), bold: its.length > 0 && its.every(i => i.bold || !i.str.trim()), fill: shade ? shade.fill : null, items: its });
+        const cm = (x0 + x1) / 2;
+        const vcont = rows.length > 0 && hTop.length > 0 && !hTop.some(h => h.x0 <= cm && h.x1 >= cm) && !its.length;
+        cells.push({ x0, x1, text: lines.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim().replace(/(\d,\d) (\d)$/, '$1$2'), bold: its.length > 0 && its.every(i => i.bold || !i.str.trim()), fill: shade ? shade.fill : null, items: its, vcont });
       }
       if (cells.length) rows.push({ top, bot, cells });
     }
     if (!rows.length) continue;
     const used = new Set(rows.flatMap(r => r.cells.flatMap(c => c.items)));
     rows.forEach(r => r.cells.forEach(c => delete c.items));
-    tables.push({ left, right, top: H - ys[0], bottom: H - ys[ys.length - 1], rows, used });
+    const L = Math.min(...rows.flatMap(r => r.cells.map(c => c.x0))), R = Math.max(...rows.flatMap(r => r.cells.map(c => c.x1)));
+    tables.push({ left: L, right: R, top: H - ys[0], bottom: H - ys[ys.length - 1], rows, used });
   }
   return tables;
+}
+/** Junta segmentos colineares (mesmo c) que se tocam ou quase. */
+function mergeSegs(segs) {
+  const out = [];
+  // agrupa pela posição (c) com tolerância e, dentro do grupo, ordena pelo início (a)
+  segs.sort((p, q) => p.c - q.c);
+  const groups = [];
+  for (const sg of segs) { const g = groups[groups.length - 1]; if (g && sg.c - g[0].c < 0.6) g.push(sg); else groups.push([sg]); }
+  for (const g of groups) g.sort((p, q) => p.a - q.a);
+  for (const sg of groups.flat()) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.c - sg.c) < 0.6 && sg.a <= last.b + 1.6 && sg.a >= last.a - 0.01) {
+      // emenda entre dois pedaços "de verdade" (não tracejado) = limite de linha da tabela
+      if (sg.b - sg.a >= 4 && last.lastLen >= 4 && sg.a >= last.b - 0.6) (last.joints ||= []).push(last.b);
+      last.b = Math.max(last.b, sg.b); last.lastLen = sg.b - sg.a;
+    } else out.push({ ...sg, lastLen: sg.b - sg.a });
+  }
+  return out;
 }
 function uniq(arr, tol = 1.5) { const out = []; for (const v of arr.slice().sort((a, b) => a - b)) if (!out.length || v - out[out.length - 1] > tol) out.push(v); return out; }
 function isDark(c) { return c && c[0] < 90 && c[1] < 90 && c[2] < 90; }
@@ -555,18 +643,45 @@ class FolioRtf {
     this.body += o;
   }
   table(t) {
-    const total = 10535, span = Math.max(1, t.right - t.left);
-    const scale = Math.min(20, total / span);
+    // tabelas largas (muitas colunas ou PDF em paisagem) usam a largura de página deitada, como nas fichas da base
+    const nCols = Math.max(...t.rows.map(r => r.cells.length));
+    const span = Math.max(1, t.right - t.left), total = nCols >= 6 || span > 560 ? 15400 : 10535;
+    // larguras: cada coluna recebe pelo menos o espaço da maior palavra/número dela (Calibri 10 ≈ 105 twips/caractere);
+    // o que sobra é repartido na proporção do PDF
+    const bx = uniq(t.rows.flatMap(r => r.cells.flatMap(c => [c.x0, c.x1])), 1.5).sort((p, q) => p - q);
+    const idx = x => bx.reduce((bi, v, i) => Math.abs(v - x) < Math.abs(bx[bi] - x) ? i : bi, 0);
+    const tw = n => Math.min(n, 22) * 115 + 220;
+    let wd = new Array(bx.length - 1).fill(160);
+    const spans = t.rows.flatMap(r => r.cells.map(c => ({ i0: idx(c.x0), i1: idx(c.x1), n: Math.max(0, ...String(c.text || '').split(/\s+/).map(w => w.length)) })))
+      .filter(c => c.i1 > c.i0 && c.n).sort((p, q) => (p.i1 - p.i0) - (q.i1 - q.i0));
+    for (const c of spans) { // célula que ocupa várias colunas elementares: o que faltar é dividido entre elas
+      const have = wd.slice(c.i0, c.i1).reduce((p, q) => p + q, 0), want = tw(c.n);
+      if (want > have) for (let i = c.i0; i < c.i1; i++) wd[i] += (want - have) / (c.i1 - c.i0);
+    }
+    const sumNeed = wd.reduce((p, q) => p + q, 0);
+    // não coube: diminui a fonte da tabela (até 7 pt) antes de apertar as colunas
+    const fs = sumNeed > total ? Math.max(14, Math.floor(20 * total / sumNeed) - 1) : 20;
+    if (sumNeed >= total) wd = wd.map(w => w * total / sumNeed);
+    else { const rest = total - sumNeed; wd = wd.map((w, i) => w + rest * (bx[i + 1] - bx[i]) / Math.max(1, bx[bx.length - 1] - bx[0])); }
+    const cx = [0]; wd.forEach(w => cx.push(cx[cx.length - 1] + w));
+    const cellX = x => Math.round(cx[idx(x)]);
     let o = '';
-    for (const row of t.rows) {
+    // linhas vazias (espaçadores do PDF) saem; célula "continua a de cima" vira mesclagem vertical
+    const rows = t.rows.filter(r => r.cells.some(c => c.text || c.vcont));
+    rows.forEach((row, ri) => row.cells.forEach(c => {
+      const below = rows[ri + 1] && rows[ri + 1].cells.find(d => Math.abs(d.x0 - c.x0) < 1.5 && Math.abs(d.x1 - c.x1) < 1.5);
+      c.vfirst = !c.vcont && !!(below && below.vcont);
+    }));
+    for (const row of rows) {
       o += '\\trowd\\trgaph75\\trqc\\trleft-75\\trautofit1 ';
       for (const c of row.cells) {
+        if (c.vcont) o += '\\clvmrg'; else if (c.vfirst) o += '\\clvmgf';
         o += '\\clvertalc\\clbrdrl\\brdrs\\brdrw15\\brdrcf0\\clbrdrr\\brdrs\\brdrw15\\brdrcf0\\clbrdrt\\brdrs\\brdrw15\\brdrcf0\\clbrdrb\\brdrs\\brdrw15\\brdrcf0';
         if (c.fill) o += `\\clcfpat${this.color(c.fill)}\\clshdng10000`;
-        o += `\\cellx${Math.round((c.x1 - t.left) * scale)}`;
+        o += `\\cellx${cellX(c.x1)}`;
       }
       o += '\n';
-      for (const c of row.cells) o += `\\pard\\intbl \\s35 \\qc\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs20 ${rtfEsc(c.text)}\\cell}`;
+      for (const c of row.cells) o += `\\pard\\intbl \\s35 \\qc\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${rtfEsc(c.vcont ? '' : c.text)}\\cell}`;
       o += '\\pard\\intbl \\row\n';
     }
     return o + '\\pard\n';
