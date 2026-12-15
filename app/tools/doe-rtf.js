@@ -331,6 +331,9 @@ function doeParagraphs(blocks) {
       else if (prev.centered !== l.centered) mode = 'new';
       else if (MARK.test(l.text)) mode = 'new';
       else if (prevFull) mode = 'join';
+      // linha que termina em travessão/vírgula ou próxima começando com minúscula é continuação da frase
+      // ("...Fundo do Plano Rio Grande –" + "FUNRIGS, criado..."; "...parágrafo 2º" + "do artigo 28...")
+      else if (!prev.centered && (/[–—-]\s*$/.test(prev.text) || /^[a-zà-ÿ]/.test(l.text.trim()))) mode = 'join';
     }
     if (mode === 'new') {
       cur = { center: l.centered, blankBefore: !!(prev && prev.page === l.page && gap > lh * 1.6), parts: [] };
@@ -497,6 +500,21 @@ async function doeActInfo(d, r, data) {
     }
   }
   sug.titulo = doeTituloSemProcesso(sug.titulo);
+  {
+    // Súmula de Termo de Acordo de veículo particular — padrão da base:
+    // "Súmula do Termo de Utilização de Veículo Particular em Serviço 26100000023874" / Origem DA-PGE /
+    // "Súmula DA-PGE do Termos de Acordo para Utilização de Veículo Particular em Serviço, de 06 de outubro de 2026"
+    const tudo = paras.filter(p => p.parts || p.table).map(p => p.table ? p.table.rows.map(r => r.cells.map(c => c.text).join(' ')).join('\n') : paraText(p)).join('\n');
+    if (/S[ÚU]MULA/i.test(String(r.comment || '') + ' ' + tudo.slice(0, 400)) && /VE[ÍI]CULO\s+PARTICULAR/i.test(String(r.comment || '') + ' ' + tudo)) {
+      const ex = /\b(\d{2})\/(\d{4})-(\d{7})-(\d)\b/.exec(tudo);
+      const orig = /DA-PGE/i.test(String(r.comment || '') + tudo.slice(0, 400)) ? 'DA-PGE' : doeOrigem(r.orgao);
+      const [dd, mm, aa] = (data || '').split('-').map(Number);
+      sug.cabecalho = 'Súmula do Termo de Utilização de Veículo Particular em Serviço' + (ex ? ' ' + ex.slice(1).join('') : '');
+      sug.origem = orig;
+      sug.titulo = `Súmula ${orig} do Termos de Acordo para Utilização de Veículo Particular em Serviço` + (dd ? `, de ${dataExt(dd, MESES_EXT[mm - 1], aa)}` : '');
+      return { paras, tituloIndex: ti, ...sug };
+    }
+  }
   // base: atos sem número separam o complemento com travessão ("Concessão de Licença Prêmio – Quadro de Pessoal da PGE")
   if (sug.titulo && !/\bN\.\s/.test(sug.titulo)) sug.titulo = sug.titulo.replace(/ - /g, ' – ');
   return { paras, tituloIndex: ti, ...sug };
@@ -581,6 +599,38 @@ function doeTituloSemProcesso(t) {
     .replace(/\s+,/g, ',').replace(/\s*[-–—]\s*(?=,|\.$|$)/g, '').replace(/\s{2,}/g, ' ').trim();
 }
 
+
+// Rótulos em negrito no meio do texto (PARTES:, OBJETO:, PRAZO DE VIGÊNCIA:, VALOR:...) começam parágrafo próprio, como na base
+const ROTULO = /^[A-ZÀ-Ý][A-ZÀ-Ý0-9ºª \/().,-]{1,70}:\s*$/;
+// Dispositivos (Art., §, Parágrafo único, incisos, alíneas) vêm em sequência, sem linha em branco entre eles
+const DISPOSITIVO = /^(Art\.?\s*\d|§|Par[áa]grafo\s+[úu]nico|[IVXLC]+\s*[-–—]\s|[a-z]\)\s|\d{1,2}\s*[-–—)]\s)/;
+// "Porto Alegre, 02 de dezembro de 2026." / "PALÁCIO PIRATINI, em Porto Alegre, ..." ficam no corpo, sem centralizar
+const LOCAL_DATA = /^([A-ZÀ-Ý][\wÀ-ÿ .'-]{2,60},\s*)?(em\s+)?[A-ZÀ-Ý][\wÀ-ÿ .'-]{2,40},\s*(em\s+)?\d{1,2}[º°]?\s+de\s+[a-zç]+\s+de\s+\d{4}\.?$/i;
+function doeAjustesBase(paras) {
+  const out = [];
+  for (const p of paras) {
+    if (p.table || !p.parts) { out.push(p); continue; }
+    // junta partes vizinhas com o mesmo negrito (o rótulo às vezes vem picado)
+    const parts = [];
+    for (const x of p.parts) { const l = parts[parts.length - 1]; if (l && !l.br && !x.br && !!l.bold === !!x.bold) l.text += x.text; else parts.push({ ...x }); }
+    let cur = { ...p, parts: [] }, txt = '';
+    for (const x of parts) {
+      if (!x.br && x.bold && ROTULO.test(x.text.trim()) && /[.;]\s*$/.test(txt) && !p.center) {
+        out.push(cur); cur = { ...p, parts: [], blankBefore: false }; txt = '';
+      }
+      cur.parts.push(x); txt += x.br ? ' ' : x.text;
+    }
+    out.push(cur);
+  }
+  for (const p of out) {
+    if (!p.parts) continue;
+    const tx = paraText(p).trim();
+    if (DISPOSITIVO.test(tx)) p.blankBefore = false;
+    if (p.center && LOCAL_DATA.test(tx.replace(/\s+/g, ' '))) p.center = false;
+  }
+  return out;
+}
+
 /* ---------- RTF ---------- */
 const CP1252 = { '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a, '‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e,
   '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '˜': 0x98, '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f };
@@ -613,30 +663,39 @@ class FolioRtf {
   runs(parts, size = 24) {
     return parts.map(s => s.br ? '\\line ' : `{${s.bold ? '\\b' : '\\b0'}${CH}\\fs${size} ${rtfEsc(s.text)}}`).join('');
   }
+  assinatura(parts) {
+    const i = parts.findIndex(x => x.br);
+    if (i < 0) return this.runs(parts.map(x => ({ ...x, bold: true })));
+    const nome = parts.slice(0, i).map(x => ({ ...x, bold: true })), cargo = parts.slice(i + 1).map(x => x.br ? x : { ...x, bold: false });
+    const ult = [...nome].reverse().find(x => !x.br && x.text.trim());
+    if (ult && !/[,.]\s*$/.test(ult.text)) ult.text = ult.text.replace(/\s*$/, ',');
+    return this.runs(nome) + '\\line ' + this.runs(cargo);
+  }
   addAct({ cabecalho, data, origem, titulo, paras, tituloIndex, rodape }) {
     const dt = (data || '').replace(/-/g, '/');
     const mk = rtfEsc(doeMarcador(cabecalho, origem, dt));
     const bk = mk ? `{\\*\\bkmkstart ${mk}}{\\*\\bkmkend ${mk}}` : '';
     let o = `\\pard\\plain \\s1 ${NDOC} {\\b\\f0\\fs24 ${rtfEsc(cabecalho || '')}\\tab Data de Publica\\'e7\\'e3o no DO ${rtfEsc(dt)}\\line Origem ${rtfEsc(origem || '')} \\line ${bk}\\par }\n`;
     if (titulo) o += `\\pard \\s38 \\qc\\sl240\\slmult1\\sa200 {\\b${CH}\\fs32 ${rtfEsc(titulo)}\\par }\n`;
-    paras = doeJuntarAssinaturas(paras);
+    paras = doeJuntarAssinaturas(doeAjustesBase(paras));
     let anexoAnterior = false;
     paras.forEach((p, i) => {
       const eraAnexo = anexoAnterior; anexoAnterior = false;
       if (p.pular) return;
       if (i === tituloIndex && titulo) return; // título do DOE substituído pelo título padronizado
-      if (p.table) { o += this.table(p.table); return; }
-      if (p.blankBefore && i > 0 && !(i === tituloIndex + 1 && titulo)) o += BODY + '\\par\n';
+      const aposTabela = i > 0 && paras[i - 1] && paras[i - 1].table;
+      if (p.table) { o += '\\pard \\s35 \\sl240\\slmult1 \\par\n' + this.table(p.table) + '\\pard \\s35 \\qc\\sl240\\slmult1 \\par\n'; return; }
+      if (p.blankBefore && i > 0 && !aposTabela && !(i === tituloIndex + 1 && titulo)) o += BODY + '\\par\n';
       if (p.center) {
         const k = doeTipoCentral(p);
         const anexoAnterior_ = eraAnexo && k !== 'assinatura' && paraTextoCurto(p);
-        if (k === 'assinatura') o += `\\pard \\s12 \\qc ${this.runs(p.parts)}\\par\n`;
+        if (k === 'assinatura') o += `\\pard \\s12 \\qc ${this.assinatura(p.parts)}\\par\n`;
         else if (k === 'anexo' || anexoAnterior_) o += `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`;
         else o += `\\pard \\qc\\sl0\\slmult1\\sb0\\sa0 ${this.runs(p.parts)}\\par\n`;
         if (k === 'anexo') anexoAnterior = true;
       }
       else if (doeTipoCentral(p) === 'anexo' && paraTextoCurto(p)) { o += `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`; anexoAnterior = true; }
-      else if (p.assinatura || doeEhAssinatura(p)) o += `\\pard \\s12 \\qc ${this.runs(p.parts)}\\par\n`; // base: assinatura sempre no estilo Assinatura, centralizada
+      else if (p.assinatura || doeEhAssinatura(p)) o += `\\pard \\s12 \\qc ${this.assinatura(p.parts)}\\par\n`; // base: assinatura sempre no estilo Assinatura, centralizada
       else o += BODY + this.runs(p.parts) + '\\par\n';
     });
     if (rodape) o += `\\pard {\\b0${CH}\\fs24 ${rtfEsc(rodape)}\\par }\n`;
@@ -681,10 +740,15 @@ class FolioRtf {
         o += `\\cellx${cellX(c.x1)}`;
       }
       o += '\n';
-      for (const c of row.cells) o += `\\pard\\intbl \\s35 \\qc\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${rtfEsc(c.vcont ? '' : c.text)}\\cell}`;
+      for (const c of row.cells) {
+        const tx = c.vcont ? '' : c.text;
+        const quebra = /\S\s+(Ano|Placa|Chassi|Renavam|Cor|Modelo):/.test(tx);
+        const corpo = quebra ? tx.split(/\s+(?=(?:Ano|Placa|Chassi|Renavam|Cor|Modelo):)/).map(rtfEsc).join('\\line ') : rtfEsc(tx);
+        o += `\\pard\\intbl \\s35 ${quebra ? '\\ql' : '\\qc'}\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${corpo}\\cell}`;
+      }
       o += '\\pard\\intbl \\row\n';
     }
-    return o + '\\pard\n';
+    return o;
   }
   toBlob() {
     const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
