@@ -864,8 +864,9 @@ class FolioRtf {
   toBlob() {
     const corpo = this.body; // gera antes: as tabelas registram cores na colortbl
     const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
-    // Sem o estilo 0 ("Normal"): no Folio ele vira um estilo "Normal" à parte; sem ele, o texto entra como Nível normal.
-    const st = '{\\stylesheet'
+    // Estilo 0 com o nome "Nível normal": o Folio liga o texto comum ao Nível normal e mantém o negrito.
+    // (com o nome "Normal" ele cria um estilo à parte; sem estilo 0 o negrito some; sem nome vira "Parágrafo")
+    const st = '{\\stylesheet{\\s0\\qj \\fs24 N\\\'edvel normal;}'
       + `{\\s1${NDOC} \\b\\f0\\fs24 NDoc;}`
       + `{\\s10\\qc\\sb180\\sa180 \\b\\fs24 Altera\\'e7\\'e3o;}{\\s11\\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 \\b\\fs24\\cf0 Anexo;}`
       + `{\\s12\\qc \\b\\fs24\\cf0 Assinatura;}{\\s35\\sl240\\slmult1 \\b\\fs20\\cf0 Tabela;}`

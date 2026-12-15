@@ -7,7 +7,7 @@ Levantado a partir do `pidap_leg.FFF`, com 3.403 documentos de 2019 a 2026. O ge
 |---|---|
 | NDoc | Retângulo do cabeçalho: tipo e número, data de publicação e origem. |
 | Título 1 | Título do ato. |
-| Nível normal | Todo o texto comum. Não confundir com "Normal", que vem do Word. A base não força alinhamento nos parágrafos: eles herdam o do estilo. |
+| Nível normal | Todo o texto comum. Não confundir com "Normal", que vem do Word. A base não força alinhamento nos parágrafos: eles herdam o do estilo. No RTF, o estilo 0 se chama "Nível normal" (com "Normal" o Folio cria outro estilo; sem estilo 0, o negrito se perde). |
 | Título 2 | Subtítulos dentro do documento, como CAPÍTULO, TÍTULO, Seção e afins. Ficam num parágrafo só, com quebra de linha: `CAPÍTULO I↵DAS DISPOSIÇÕES GERAIS`. |
 | Anexo | Conteúdo de anexo, como `ANEXO ÚNICO↵CALENDÁRIO` e "VER ANEXOS…". |
 | Assinatura | `**Nome**,↵Cargo.` O nome vai em negrito com vírgula e o cargo sem negrito. |
