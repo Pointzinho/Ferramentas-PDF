@@ -189,9 +189,19 @@ function abrirEditorRtf(doc, titulo, onSave) {
   const verMarcas = el('label', { class: 'ed-chk' }, el('input', { type: 'checkbox', checked: true, onchange: ev => corpo.classList.toggle('sem-marcas', !ev.target.checked) }), ' mostrar ¶ e ↵');
 
   const fechar = () => { ov.remove(); document.removeEventListener('keydown', esc); document.body.style.overflow = ''; };
-  const salvar = () => {
-    for (const { a, body } of atos) a.blocks = lerCorpo(body);
-    fechar(); onSave && onSave();
+  const aviso = el('div', { class: 'ed-dica' }, 'Enter = novo parágrafo · Shift+Enter = quebra de linha (↵) · cores à esquerda mostram o estilo de cada parágrafo');
+  const salvar = baixar => {
+    try {
+      const novos = atos.map(({ body }) => lerCorpo(body));
+      atos.forEach(({ a }, i) => { a.blocks = novos[i]; });
+      const blob = onSave && onSave();
+      fechar();
+      if (baixar && blob) Util.download(blob, titulo || 'documento.rtf');
+    } catch (e) {
+      console.error(e);
+      aviso.textContent = '⚠ Não consegui salvar: ' + (e && e.message || e) + ' — tire um print desta mensagem.';
+      aviso.style.color = '#f87171';
+    }
   };
   const esc = ev => { if (ev.key === 'Escape') fechar(); };
   document.addEventListener('keydown', esc);
@@ -200,7 +210,7 @@ function abrirEditorRtf(doc, titulo, onSave) {
     el('div', { class: 'ed-win' },
       el('div', { class: 'ed-top' },
         el('div', { class: 'ed-tt' }, el('b', {}, 'Visualizar e editar RTF'), el('span', {}, titulo || '')),
-        el('div', { class: 'ed-acts' }, bt('Cancelar', 'Fecha sem salvar (Esc)', fechar), bt('Salvar alterações', 'Aplica as mudanças no arquivo para baixar', salvar, 'ok'))),
+        el('div', { class: 'ed-acts' }, bt('Cancelar', 'Fecha sem salvar (Esc)', fechar), bt('Salvar', 'Aplica as mudanças; o botão Baixar e o .zip passam a pegar a versão editada', () => salvar(false)), bt('Salvar e baixar', 'Aplica as mudanças e já baixa o RTF editado', () => salvar(true), 'ok'))),
       el('div', { class: 'ed-bar' },
         selEstilo,
         bt('B', 'Negrito (Ctrl+B)', () => fmt('bold'), 'b'), bt('I', 'Itálico (Ctrl+I)', () => fmt('italic'), 'i'),
@@ -213,7 +223,7 @@ function abrirEditorRtf(doc, titulo, onSave) {
         el('span', { class: 'ed-sep' }),
         bt('↶ Desfazer', 'Desfaz o último comando da barra (o texto digitado desfaz com Ctrl+Z)', desfazer),
         verMarcas),
-      el('div', { class: 'ed-dica' }, 'Enter = novo parágrafo · Shift+Enter = quebra de linha (↵) · cores à esquerda mostram o estilo de cada parágrafo'),
+      aviso,
       el('div', { class: 'ed-scroll' }, corpo)));
   document.body.append(ov);
   document.body.style.overflow = 'hidden';

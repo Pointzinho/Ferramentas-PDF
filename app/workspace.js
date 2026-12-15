@@ -540,6 +540,7 @@ function openTool(tool, root) {
           f.blob = f.rtfDoc.toBlob();
           URL.revokeObjectURL(link.href); link.href = URL.createObjectURL(f.blob);
           tam.textContent = Util.fmtSize(f.blob.size) + ' · editado';
+          return f.blob;
         }) }, '✎ Visualizar e editar');
       return el('div', { class: 'rrow' }, nome,
         el('div', { class: 'rmeta' }, ext && el('span', { class: 'rext' }, ext), tam, editar, link));

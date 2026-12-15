@@ -755,6 +755,7 @@ class FolioRtf {
     const P = (st, al, runs) => B.push({ t: 'p', st, al, runs: runs.map(r => ({ ...r })) });
     if (titulo) P('titulo1', 'qc', [{ text: titulo, bold: true }]);
     paras = doeJuntarCabecalhos(doeJuntarAssinaturas(doeAjustesBase(paras)));
+    let aposRegistre = false; // base: assinatura depois de "Registre-se e publique-se." fica à esquerda, em Nível normal
     paras.forEach((p, i) => {
       if (p.pular) return;
       if (i === tituloIndex && titulo) return; // título do DOE substituído pelo título padronizado
@@ -764,6 +765,10 @@ class FolioRtf {
       const negrito = p.parts.map(x => x.br ? x : { ...x, bold: true });
       const tx = paraText(p).replace(/\s+/g, ' ').trim();
       const k = doeTipoCentral(p);
+      const ehAssin = (p.center && k === 'assinatura') || p.assinatura || doeEhAssinatura(p);
+      if (/^Registre-se\b/i.test(tx)) { aposRegistre = true; P('normal', '', p.parts); return; }
+      if (aposRegistre && ehAssin) { P('normal', '', this.assinaturaRuns(p.parts)); return; }
+      aposRegistre = false;
       if (k === 'anexo' && tx.length < 200) P('anexo', 'qc', negrito);
       else if (k === 'titulo2') P('titulo2', 'qc', negrito);
       else if (p.center && k === 'assinatura') P('assinatura', 'qc', this.assinaturaRuns(p.parts));
@@ -859,7 +864,8 @@ class FolioRtf {
   toBlob() {
     const corpo = this.body; // gera antes: as tabelas registram cores na colortbl
     const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
-    const st = '{\\stylesheet{\\s0\\qj\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 \\b0' + CH + '\\fs24 Normal;}'
+    // Sem o estilo 0 ("Normal"): no Folio ele vira um estilo "Normal" à parte; sem ele, o texto entra como Nível normal.
+    const st = '{\\stylesheet'
       + `{\\s1${NDOC} \\b\\f0\\fs24 NDoc;}`
       + `{\\s10\\qc\\sb180\\sa180 \\b\\fs24 Altera\\'e7\\'e3o;}{\\s11\\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 \\b\\fs24\\cf0 Anexo;}`
       + `{\\s12\\qc \\b\\fs24\\cf0 Assinatura;}{\\s35\\sl240\\slmult1 \\b\\fs20\\cf0 Tabela;}`
