@@ -46,9 +46,13 @@ async function doeProtocols(doc, n, cache) {
 
 function parseComment(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
-  const m = /\(\s*p(?:ág(?:s|inas?)?|g|s)?\.?\s*(\d+)\s*(?:(?:-|–|a|até)\s*(\d+))?\s*\)/i.exec(t);
+  // "(p. 4-2146 | Do pdf: 248-2390)": páginas do DOE para o rodapé e páginas do PDF para o recorte
+  const m = /\(\s*p(?:ág(?:s|inas?)?|g|s)?\.?\s*(\d+)\s*(?:(?:-|–|a|até)\s*(\d+))?\s*(?:\)|\|)/i.exec(t);
+  const pdf = /do\s+pdf\s*:?\s*(\d+)\s*(?:(?:-|–|a|até)\s*(\d+))?/i.exec(t);
   const orgao = t.split(/\s+[-–]\s+|_/)[0].trim();
-  return { text: t, orgao, from: m ? +m[1] : null, to: m ? +(m[2] || m[1]) : null };
+  const doePag = pdf && m ? (m[2] && m[2] !== m[1] ? `${m[1]}-${m[2]}` : m[1]) : '';
+  const src = pdf || m;
+  return { text: t, orgao, doePag, from: src ? +src[1] : null, to: src ? +(src[2] || src[1]) : null };
 }
 
 /** Lê todos os comentários e monta as linhas da tabela. */
@@ -97,9 +101,9 @@ async function doeAnalyze(entry, onProgress) {
           }
           if (!found) to = k;
         }
-        to = Math.max(to, n);
+        to = Math.max(to, n, from);
       }
-      rows.push({ id: rows.length + 1, use: true, page: n, kind: a.subtype, author, comment: c.text, orgao: c.orgao, protocolo: prot ? prot.num : '', protPage: prot ? prot.page : null, range: from === to ? String(from) : `${from}-${to}`, auto });
+      rows.push({ id: rows.length + 1, use: true, page: n, kind: a.subtype, author, comment: c.text, orgao: c.orgao, protocolo: prot ? prot.num : '', protPage: prot ? prot.page : null, doePag: c.doePag, range: from === to ? String(from) : `${from}-${to}`, auto });
     }
   }
   return { rows, pages: d.numPages, data: await doeDate(d, entry.name) };
@@ -198,6 +202,9 @@ App.register({
       return el('div', { class: 'folio' },
         el('div', { class: 'frow2' }, el('label', {}, 'Cabeçalho', inp('cabecalho', 'Ex: Portaria 236')), el('label', { class: 'or' }, 'Origem', inp('origem', 'SEMA'))),
         el('label', {}, 'Título', inp('titulo', 'Ex: Portaria SEMA N. 236, de 4 de dezembro de 2026.', '', true)),
+        el('label', {}, 'Páginas do RTF', el('input', { class: 'ffield mono', value: f.paginasRtf || '', placeholder: 'ato inteiro — ou ex.: 248-250, 260',
+          title: 'Páginas do PDF que entram no RTF (independente do recorte em PDF). Vazio = do protocolo até o próximo ato.',
+          oninput: ev => { f.paginasRtf = ev.target.value; clearResults(); } })),
         f.erro && el('div', { class: 'dsub warn' }, f.erro));
     };
     (async () => {
@@ -207,7 +214,7 @@ App.register({
           const info = await doeActInfo(d, r, data);
           r.info = info;
           const old = r.folio || {};
-          if (!old.editado) r.folio = { cabecalho: info ? info.cabecalho : '', origem: info ? info.origem : r.orgao, titulo: info ? info.titulo : '', erro: info ? '' : 'Texto do ato não encontrado no PDF.' };
+          if (!old.editado) r.folio = { cabecalho: info ? info.cabecalho : '', origem: info ? info.origem : r.orgao, titulo: info ? info.titulo : '', paginasRtf: old.paginasRtf || '', erro: info ? '' : 'Texto do ato não encontrado no PDF.' };
         } catch (err) { r.folio = { cabecalho: '', origem: r.orgao, titulo: '', erro: 'Erro ao ler o ato: ' + err.message }; }
         draw();
       }
@@ -271,9 +278,15 @@ App.register({
       for (let i = 0; i < alvo.length; i++) {
         const r = alvo[i];
         progress(i, alvo.length, `Montando RTF: ${r.comment}…`);
-        const info = r.info || await doeActInfo(d, r, data);
-        if (!info) continue;
         const f = r.folio || {};
+        let info = r.info || await doeActInfo(d, r, data);
+        if ((f.paginasRtf || '').trim()) {
+          const pgs = Util.parsePages(f.paginasRtf, total);
+          if (!pgs.length) throw new Error(`Páginas do RTF inválidas em "${r.comment}".`);
+          const sub = await doeActInfo(d, r, data, pgs);
+          if (sub) info = { ...(info || {}), paras: sub.paras, tituloIndex: sub.tituloIndex, cabecalho: (info && info.cabecalho) || sub.cabecalho, origem: (info && info.origem) || sub.origem, titulo: (info && info.titulo) || sub.titulo };
+        }
+        if (!info) continue;
         doc.addAct({ cabecalho: (f.cabecalho || '').trim() || info.cabecalho, origem: (f.origem || '').trim() || info.origem || r.orgao, titulo: (f.titulo || '').trim() || info.titulo || doeTituloReserva(info, r, data), data,
           paras: info.paras, tituloIndex: info.tituloIndex, rodape: doeRodape(v.rodape, r, data) });
         if (v.rtf === 'separados') {

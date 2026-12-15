@@ -264,10 +264,17 @@ const DOE_ADDR = /(^|\s)(Av\.|Avenida|Rua|R\.|Praça|Pça\.?|Palácio|Estrada|Ro
 const isUpper = t => /[A-ZÁÉÍÓÚÂÊÔÃÕÇ]/.test(t) && t === t.toUpperCase();
 
 /** Blocos do ato: do protocolo informado até o próximo "Protocolo:". */
-async function doeActBlocks(d, protNum, startPage) {
+async function doeActBlocks(d, protNum, startPage, paginas) {
   const out = [];
   let started = false;
-  for (let n = startPage; n <= Math.min(d.numPages, startPage + 40); n++) {
+  // páginas escolhidas para o RTF: começa no protocolo se ele estiver na 1ª delas; senão, do topo da página
+  const lista = paginas && paginas.length ? paginas : null;
+  const seq = lista || Array.from({ length: Math.min(d.numPages, startPage + 40) - startPage + 1 }, (_, i) => startPage + i);
+  if (lista) {
+    const prim = (await doePageBlocks(await d.getPage(lista[0]))).some(b => b.type === 'line' && DOE_PROT.test(b.text) && b.text.includes(protNum));
+    if (!prim) started = true;
+  }
+  for (const n of seq) {
     const blocks = (await doePageBlocks(await d.getPage(n))).filter(b => b.type === 'table' || (b.y > 40 && !DOE_HEADER.test(b.text)));
     for (const b of blocks) {
       if (b.type === 'line' && DOE_PROT.test(b.text)) {
@@ -277,7 +284,7 @@ async function doeActBlocks(d, protNum, startPage) {
       if (!started) continue;
       out.push({ ...b, page: n });
     }
-    if (!started && n === startPage) return [];
+    if (!started && !lista && n === startPage) return [];
   }
   return trimNextHeader(out);
 }
@@ -312,11 +319,30 @@ const MARK = /^(Art\.?\s*\d|§|Parágrafo único|[IVXLC]+\s*[-–—.)]\s|[a-z]\
 function doeParagraphs(blocks) {
   const lines = blocks.filter(b => b.type === 'line');
   if (!blocks.length) return [];
-  const body = lines.filter(l => l.text.length > 40);
-  const ref = body.length ? body : lines.length ? lines : [{ x0: 28, x1: 566 }];
-  const left = Math.min(...ref.map(l => l.x0)), right = Math.max(...ref.map(l => l.x1));
-  const center = (left + right) / 2, width = right - left;
-  for (const l of lines) l.centered = l.x0 > left + 12 && l.x1 < right - 12 && Math.abs((l.x0 + l.x1) / 2 - center) < width * 0.05;
+  // margens por página (anexos em paisagem ou com outra largura não podem "centralizar" o texto do ato)
+  const margem = ls => {
+    const body = ls.filter(l => l.text.length > 40);
+    const ref = body.length ? body : ls.length ? ls : [{ x0: 28, x1: 566 }];
+    // margem = posição que mais se repete (texto justificado começa/termina sempre no mesmo x);
+    // com poucas linhas, os extremos
+    const moda = (vals, pick) => {
+      if (vals.length < 4) return pick(...vals);
+      let best = null, cnt = 0;
+      for (const v of vals) { const c = vals.filter(w => Math.abs(w - v) < 2.5).length; if (c > cnt || (c === cnt && pick(v, best) === v)) { cnt = c; best = v; } }
+      return cnt >= 3 ? pick(best, ...vals.filter(w => Math.abs(w - best) < 2.5)) : pick(...vals);
+    };
+    return { left: moda(ref.map(l => l.x0), Math.min), right: moda(ref.map(l => l.x1), Math.max) };
+  };
+  const geral = margem(lines), porPag = new Map();
+  for (const l of lines) { if (!porPag.has(l.page)) porPag.set(l.page, margem(lines.filter(m => m.page === l.page))); }
+  let left = geral.left, right = geral.right;
+  for (const l of lines) {
+    const m = porPag.get(l.page) || geral, w = m.right - m.left, c = (m.left + m.right) / 2;
+    // linha justificada/comprida nunca é centralizada; centralizada = curta, com folga dos dois lados e simétrica
+    const titulo = l.spans && l.spans.length && l.spans.every(sp => sp.bold || !sp.text.trim()) || isUpper(l.text);
+    l.centered = ((l.x1 - l.x0) < w * 0.8 || titulo) && l.x0 > m.left + 12 && l.x1 < m.right - 12 && Math.abs((l.x0 + l.x1) / 2 - c) < w * 0.05;
+    l.mRight = m.right;
+  }
   const out = [];
   let cur = null, prev = null;
   for (const b of blocks) {
@@ -325,7 +351,7 @@ function doeParagraphs(blocks) {
     const gap = prev && prev.page === l.page ? l.y - prev.y : lh;
     let mode = 'new';
     if (cur && prev) {
-      const prevFull = prev.x1 > right - l.size * 2.5;
+      const prevFull = prev.x1 > (prev.mRight || right) - l.size * 2.5;
       if (gap > lh * 1.6) mode = 'new';
       else if (prev.centered && l.centered) mode = 'line';
       else if (prev.centered !== l.centered) mode = 'new';
@@ -450,10 +476,10 @@ function doeMarcador(cabecalho, origem, data) {
 }
 
 /** Extrai o ato e devolve parágrafos + sugestões de título/cabeçalho/origem. */
-async function doeActInfo(d, r, data) {
-  if (!r.protocolo) return null;
+async function doeActInfo(d, r, data, paginas) {
+  if (!r.protocolo && !(paginas && paginas.length)) return null;
   const start = r.protPage || parseInt(String(r.range), 10) || r.page;
-  const blocks = await doeActBlocks(d, r.protocolo, start);
+  const blocks = await doeActBlocks(d, r.protocolo || '\u0000', start, paginas);
   const paras = doeParagraphs(blocks);
   if (!paras.length) return null;
   // título do DOE = primeiro parágrafo centralizado em negrito logo no início
@@ -764,7 +790,7 @@ class FolioRtf {
 }
 
 function doeRodape(tpl, r, data) {
-  const [a, b] = String(r.range).split(/\s*-\s*/).map(x => parseInt(x, 10));
+  const [a, b] = String(r.doePag || r.range).split(/\s*-\s*/).map(x => parseInt(x, 10));
   return String(tpl || '').replace(/\{data\}/g, (data || '').replace(/-/g, '/'))
     .replace(/\{paginas\}/g, b && b !== a ? `${a}-${b}` : String(a)).replace(/\{protocolo\}/g, r.protocolo).trim();
 }
