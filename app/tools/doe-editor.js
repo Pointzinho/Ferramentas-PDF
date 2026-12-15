@@ -5,11 +5,12 @@
  * Enter = novo parágrafo · Shift+Enter = quebra de linha. */
 
 const ED_ESTILOS = [
-  ['normal', 'Normal'], ['titulo1', 'Título 1'], ['titulo2', 'Título 2'], ['assinatura', 'Assinatura'],
+  ['normal', 'Nível normal'], ['titulo1', 'Título 1'], ['titulo2', 'Título 2 (subtítulos)'], ['anexo', 'Anexo'], ['assinatura', 'Assinatura'],
   ['tabela', 'Linha da tabela (vazia)'], ['rodape', 'Rodapé (Publicado no DOE…)'],
 ];
-const ED_AL = { ql: 'left', qc: 'center', qj: 'justify' };
+const ED_AL = { ql: 'left', qc: 'center', qj: 'justify' }; // sem valor = herda o alinhamento do estilo
 const ED_AL_INV = { left: 'ql', start: 'ql', center: 'qc', justify: 'qj' };
+const ED_HERDA = new Set(['titulo1', 'titulo2', 'anexo', 'assinatura']); // estilos que já são centralizados
 
 function abrirEditorRtf(doc, titulo, onSave) {
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* ok */ }
@@ -50,7 +51,7 @@ function abrirEditorRtf(doc, titulo, onSave) {
       return el('div', { class: 'ed-tbl', contenteditable: 'false', 'data-t': k }, t);
     }
     const p = el('p', { 'data-st': b.st || 'normal' });
-    p.style.textAlign = ED_AL[b.al] || 'left';
+    if (!ED_HERDA.has(b.st) && ED_AL[b.al]) p.style.textAlign = ED_AL[b.al];
     runsHtml(p, b.runs);
     return p;
   };
@@ -88,7 +89,8 @@ function abrirEditorRtf(doc, titulo, onSave) {
         });
         blocks.push(b); continue;
       }
-      blocks.push({ t: 'p', st: n.dataset.st || 'normal', al: ED_AL_INV[n.style.textAlign] || 'ql', runs: lerRuns(n) });
+      const st = n.dataset.st || 'normal';
+      blocks.push({ t: 'p', st, al: ED_HERDA.has(st) ? 'qc' : (ED_AL_INV[n.style.textAlign] || ''), runs: lerRuns(n) });
     }
     return blocks;
   };
@@ -143,8 +145,7 @@ function abrirEditorRtf(doc, titulo, onSave) {
   const snap = () => { historico.push(atos.map(x => x.body.innerHTML)); if (historico.length > 50) historico.shift(); };
   const desfazer = () => { const h = historico.pop(); if (h) atos.forEach((x, i) => { x.body.innerHTML = h[i]; }); };
   const estilo = v => { const ps = blocosSel(); if (!ps.length) return; snap(); ps.forEach(p => {
-    p.dataset.st = v;
-    if (v === 'titulo1' || v === 'titulo2' || v === 'assinatura') p.style.textAlign = 'center';
+    p.dataset.st = v; p.style.textAlign = '';
   }); };
   const alinhar = v => { const ps = blocosSel(); if (!ps.length) return; snap(); ps.forEach(p => { p.style.textAlign = v; }); };
   const unir = () => {
@@ -204,7 +205,7 @@ function abrirEditorRtf(doc, titulo, onSave) {
         selEstilo,
         bt('B', 'Negrito (Ctrl+B)', () => fmt('bold'), 'b'), bt('I', 'Itálico (Ctrl+I)', () => fmt('italic'), 'i'),
         el('span', { class: 'ed-sep' }),
-        bt('⯇', 'Alinhar à esquerda', () => alinhar('left')), bt('≡', 'Centralizar', () => alinhar('center')), bt('☰', 'Justificar', () => alinhar('justify')),
+        bt('Padrão', 'Alinhamento do estilo (como a base faz)', () => alinhar('')), bt('⯇', 'Forçar à esquerda', () => alinhar('left')), bt('≡', 'Centralizar', () => alinhar('center')), bt('☰', 'Justificar', () => alinhar('justify')),
         el('span', { class: 'ed-sep' }),
         bt('Unir em um parágrafo', 'Junta os parágrafos selecionados (e tira as quebras ↵) em um parágrafo só', unir),
         bt('↵ → parágrafos', 'Cada quebra de linha ↵ dos parágrafos selecionados vira um parágrafo', separar),

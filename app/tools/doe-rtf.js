@@ -548,17 +548,68 @@ async function doeActInfo(d, r, data, paginas) {
 
 
 // Parágrafo centralizado: na base, só nome+cargo usa o estilo Assinatura; "ANEXO ..." usa Anexo;
-// CAPÍTULO/TÍTULO/Seção e demais títulos internos ficam como Normal centralizado.
+// CAPÍTULO/TÍTULO/Seção e demais subtítulos internos usam Título 2.
 const CARGOS = /(Secret[áa]ri|Procurador|Governador|Diretor|Presidente|Contador|Coordenador|Chefe|Subsecret|Superintendente|Auditor|Assessor|Delegad|Comandante|Defensor|Prefeit|Gerente|Membro|Relator|Ordenador|Respons[áa]vel)/i;
+const DIVISAO = /^(CAP[ÍI]TULO|T[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O|LIVRO|PARTE)\b/i;
+const ACAO = /^(DECRETA|RESOLVE|RESOLVEM|DETERMINA|DETERMINAM|RESOLVO|DECIDE)\s*:?$/i;
 function doeTipoCentral(p) {
   const tx = (p.parts || []).map(x => x.br ? '\n' : x.text).join('').trim();
   if (/^ANEXO\b/i.test(tx)) return 'anexo';
-  if (/^(CAP[ÍI]TULO|T[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O|LIVRO|PARTE)\b/i.test(tx)) return 'normal';
+  if (DIVISAO.test(tx)) return 'titulo2';
   const linhas = tx.split('\n').map(s => s.trim()).filter(Boolean);
   if (linhas.length >= 2 && linhas.length <= 5 && linhas.slice(1).some(l => CARGOS.test(l))) return 'assinatura';
   if (linhas.length === 1 && CARGOS.test(tx) && tx.length < 90 && !/[:;]$/.test(tx)) return 'assinatura';
   if (linhas.length <= 2 && /^[A-ZÀ-Ý][A-Za-zÀ-ÿ .'-]+,$/.test(linhas[0] || '')) return 'assinatura';
   return 'normal';
+}
+
+// Base: "ANEXO ÚNICO↵CALENDÁRIO" e "CAPÍTULO I↵DAS DISPOSIÇÕES GERAIS" — o cabeçalho e o nome
+// que vem logo abaixo ficam num parágrafo só, separados por quebra de linha.
+function doeJuntarCabecalhos(paras) {
+  const txt = p => (p.parts || []).map(x => x.br ? '\n' : x.text).join('').trim();
+  const out = paras.map(p => ({ ...p }));
+  for (let i = 0; i < out.length - 1; i++) {
+    const p = out[i], q = out[i + 1];
+    if (p.table || !p.parts || p.pular || q.table || !q.parts) continue;
+    const t = txt(p), u = txt(q);
+    if (!(/^ANEXO\b/i.test(t) || DIVISAO.test(t)) || t.length > 80 || t.includes('\n')) continue;
+    if (!u || u.length > 160 || DISPOSITIVO.test(u) || /^ANEXO\b/i.test(u) || DIVISAO.test(u)) continue;
+    if (!(q.center || isUpper(u))) continue;
+    p.parts = p.parts.concat([{ br: true }], q.parts); q.pular = true; i++;
+  }
+  return out;
+}
+
+// Espaçamento da base nas normas (Lei, Decreto, Portaria, IN, Resolução, OS): uma linha vazia entre
+// os elementos (ementa, preâmbulo, ação, Art., §, local/data, assinaturas); incisos, alíneas e itens
+// colados entre si; nada de linha vazia junto de Título 1/Título 2, tabelas e do "(Publicado no DOE…)".
+function doeTipoBloco(b) {
+  if (b.t === 'table') return 'tabela';
+  if (b.st !== 'normal') return b.st === 'tabela' ? 'tabela' : b.st;
+  const tx = (b.runs || []).map(r => r.br ? ' ' : r.text).join('').trim();
+  if (!tx) return 'vazio';
+  if (/^Art\.?\s*\d/.test(tx)) return 'art';
+  if (/^(§|Par[áa]grafo\s+[úu]nico)/i.test(tx)) return 'par';
+  if (/^[IVXLC]+\s*[-–—]/.test(tx)) return 'inciso';
+  if (/^[a-z]\)\s/.test(tx)) return 'alinea';
+  if (/^\d+(\.\d+)*\s*[.)\-–—]?\s/.test(tx)) return 'item';
+  return 'texto';
+}
+function doeEspacarNorma(B) {
+  const tipos = B.map(doeTipoBloco);
+  if (!tipos.includes('art')) return B;
+  const LISTA = new Set(['inciso', 'alinea', 'item']);
+  const out = [];
+  let prev = null;
+  B.forEach((b, i) => {
+    const k = tipos[i];
+    if (k === 'vazio') return;
+    if (prev && !(prev === 'titulo1' || prev === 'titulo2' || k === 'titulo2' || prev === 'anexo' || prev === 'rodape'
+      || prev === 'tabela' || k === 'tabela' || k === 'rodape' || (prev === k && LISTA.has(k))))
+      out.push({ t: 'p', st: 'normal', al: '', runs: [] });
+    out.push(b); prev = k;
+  });
+  return out;
 }
 
 
@@ -676,7 +727,7 @@ function rtfEsc(s) {
 
 const NDOC = '\\sl275\\slmult1\\sb180\\sa180\\tx10080\\brdrl\\brdrs\\brdrw30\\brsp43\\brdrcf1\\brdrt\\brdrs\\brdrw30\\brsp43\\brdrcf1\\brdrr\\brdrs\\brdrw30\\brsp43\\brdrcf1\\brdrb\\brdrs\\brdrw30\\brsp43\\brdrcf1';
 const CH = '\\i0\\ul0\\strike0\\v0\\f0\\cf0\\nosupersub';
-const BODY = '\\pard \\ql\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 ';
+const BODY = '\\pard '; // Nível normal sem alinhamento próprio: herda o do estilo (como o Folio exporta)
 
 /** Um documento RTF com vários atos (cada um começa com o cabeçalho NDoc). */
 class FolioRtf {
@@ -703,30 +754,33 @@ class FolioRtf {
     const B = [];
     const P = (st, al, runs) => B.push({ t: 'p', st, al, runs: runs.map(r => ({ ...r })) });
     if (titulo) P('titulo1', 'qc', [{ text: titulo, bold: true }]);
-    paras = doeJuntarAssinaturas(doeAjustesBase(paras));
-    let anexoAnterior = false;
+    paras = doeJuntarCabecalhos(doeJuntarAssinaturas(doeAjustesBase(paras)));
     paras.forEach((p, i) => {
-      const eraAnexo = anexoAnterior; anexoAnterior = false;
       if (p.pular) return;
       if (i === tituloIndex && titulo) return; // título do DOE substituído pelo título padronizado
       const aposTabela = i > 0 && paras[i - 1] && paras[i - 1].table;
       if (p.table) { P('tabela', 'ql', []); B.push({ t: 'table', table: p.table }); P('tabela', 'qc', []); return; }
-      if (p.blankBefore && i > 0 && !aposTabela && !(i === tituloIndex + 1 && titulo)) P('normal', 'ql', []);
+      if (p.blankBefore && i > 0 && !aposTabela && !(i === tituloIndex + 1 && titulo)) P('normal', '', []);
       const negrito = p.parts.map(x => x.br ? x : { ...x, bold: true });
-      if (p.center) {
-        const k = doeTipoCentral(p);
-        const anexoAnterior_ = eraAnexo && k !== 'assinatura' && paraTextoCurto(p);
-        if (k === 'assinatura') P('assinatura', 'qc', this.assinaturaRuns(p.parts));
-        else if (k === 'anexo' || anexoAnterior_) P('titulo2', 'qc', negrito);
-        else P('normal', 'qc', p.parts);
-        if (k === 'anexo') anexoAnterior = true;
-      }
-      else if (doeTipoCentral(p) === 'anexo' && paraTextoCurto(p)) { P('titulo2', 'qc', negrito); anexoAnterior = true; }
-      else if (p.assinatura || doeEhAssinatura(p)) P('assinatura', 'qc', this.assinaturaRuns(p.parts)); // base: assinatura sempre no estilo Assinatura, centralizada
-      else P('normal', 'ql', p.parts);
+      const tx = paraText(p).replace(/\s+/g, ' ').trim();
+      const k = doeTipoCentral(p);
+      if (k === 'anexo' && tx.length < 200) P('anexo', 'qc', negrito);
+      else if (k === 'titulo2') P('titulo2', 'qc', negrito);
+      else if (p.center && k === 'assinatura') P('assinatura', 'qc', this.assinaturaRuns(p.parts));
+      else if (p.assinatura || doeEhAssinatura(p)) P('assinatura', 'qc', this.assinaturaRuns(p.parts)); // base: assinatura sempre no estilo Assinatura
+      // subtítulos em geral (centralizados no DOE) → Título 2
+      else if (p.center && tx.length < 200 && !ACAO.test(tx) && !LOCAL_DATA.test(tx) && !/^de\s+\d/i.test(tx) && !/[,;]$/.test(tx)) P('titulo2', 'qc', negrito);
+      else P('normal', '', p.parts); // Nível normal: alinhamento herdado do estilo, como na base
     });
-    if (rodape) P('rodape', 'ql', [{ text: rodape }]);
-    this.acts.push({ cabecalho: cabecalho || '', data: (data || '').replace(/-/g, '/'), origem: origem || '', blocks: B });
+    if (rodape) {
+      // base: o "(Publicado no DOE…)" fica logo depois das assinaturas, antes dos anexos
+      let j = B.findIndex(x => x.st === 'anexo');
+      if (j > 0) {
+        while (j > 0 && B[j - 1].st === 'normal' && !(B[j - 1].runs || []).length) B.splice(--j, 1);
+        B.splice(j, 0, { t: 'p', st: 'rodape', al: '', runs: [{ text: rodape }] });
+      } else P('rodape', '', [{ text: rodape }]);
+    }
+    this.acts.push({ cabecalho: cabecalho || '', data: (data || '').replace(/-/g, '/'), origem: origem || '', blocks: doeEspacarNorma(B) });
   }
   block(b) {
     if (b.t === 'table') return this.table(b.table);
@@ -735,10 +789,12 @@ class FolioRtf {
       case 'titulo1': return `\\pard \\s38 \\qc\\sl240\\slmult1\\sa200 ${this.runs(r, 32)}\\par\n`;
       case 'titulo2': return `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(r)}\\par\n`;
       case 'assinatura': return `\\pard \\s12 \\qc ${this.runs(r)}\\par\n`;
+      case 'anexo': return `\\pard \\s11 \\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 ${this.runs(r)}\\par\n`;
       case 'tabela': return `\\pard \\s35 ${b.al === 'qc' ? '\\qc' : ''}\\sl240\\slmult1 ${this.runs(r, 20)}\\par\n`;
       case 'rodape': return `\\pard ${this.runs(r)}\\par\n`;
       default:
         if (b.al === 'qc') return `\\pard \\qc\\sl0\\slmult1\\sb0\\sa0 ${this.runs(r)}\\par\n`;
+        if (b.al === 'ql') return `\\pard \\ql\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 ${this.runs(r)}\\par\n`;
         if (b.al === 'qj') return `\\pard \\qj\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 ${this.runs(r)}\\par\n`;
         return BODY + this.runs(r) + '\\par\n';
     }
