@@ -680,29 +680,29 @@ const BODY = '\\pard \\ql\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 ';
 
 /** Um documento RTF com vários atos (cada um começa com o cabeçalho NDoc). */
 class FolioRtf {
-  constructor() { this.colors = [[0, 0, 0], [192, 192, 192], [146, 208, 80]]; this.body = ''; }
+  constructor() { this.colors = [[0, 0, 0], [192, 192, 192], [146, 208, 80]]; this.acts = []; }
   color(c) {
     const k = this.colors.findIndex(x => Math.abs(x[0] - c[0]) < 4 && Math.abs(x[1] - c[1]) < 4 && Math.abs(x[2] - c[2]) < 4);
     if (k >= 0) return k;
     this.colors.push(c.map(v => Math.round(v))); return this.colors.length - 1;
   }
   runs(parts, size = 24) {
-    return parts.map(s => s.br ? '\\line ' : `{${s.bold ? '\\b' : '\\b0'}${CH}\\fs${size} ${rtfEsc(s.text)}}`).join('');
+    return parts.map(s => s.br ? '\\line ' : `{${s.bold ? '\\b' : '\\b0'}${s.italic ? '\\i' : '\\i0'}${CH.replace('\\i0', '')}\\fs${size} ${rtfEsc(s.text)}}`).join('');
   }
-  assinatura(parts) {
+  // assinatura no padrão da base: nome em negrito terminando em vírgula, cargo sem negrito
+  assinaturaRuns(parts) {
     const i = parts.findIndex(x => x.br);
-    if (i < 0) return this.runs(parts.map(x => ({ ...x, bold: true })));
+    if (i < 0) return parts.map(x => ({ ...x, bold: true }));
     const nome = parts.slice(0, i).map(x => ({ ...x, bold: true })), cargo = parts.slice(i + 1).map(x => x.br ? x : { ...x, bold: false });
     const ult = [...nome].reverse().find(x => !x.br && x.text.trim());
     if (ult && !/[,.]\s*$/.test(ult.text)) ult.text = ult.text.replace(/\s*$/, ',');
-    return this.runs(nome) + '\\line ' + this.runs(cargo);
+    return nome.concat([{ br: true }], cargo);
   }
+  /** Monta o ato como blocos (parágrafos com estilo/alinhamento e tabelas) — editáveis antes de virar RTF. */
   addAct({ cabecalho, data, origem, titulo, paras, tituloIndex, rodape }) {
-    const dt = (data || '').replace(/-/g, '/');
-    const mk = rtfEsc(doeMarcador(cabecalho, origem, dt));
-    const bk = mk ? `{\\*\\bkmkstart ${mk}}{\\*\\bkmkend ${mk}}` : '';
-    let o = `\\pard\\plain \\s1 ${NDOC} {\\b\\f0\\fs24 ${rtfEsc(cabecalho || '')}\\tab Data de Publica\\'e7\\'e3o no DO ${rtfEsc(dt)}\\line Origem ${rtfEsc(origem || '')} \\line ${bk}\\par }\n`;
-    if (titulo) o += `\\pard \\s38 \\qc\\sl240\\slmult1\\sa200 {\\b${CH}\\fs32 ${rtfEsc(titulo)}\\par }\n`;
+    const B = [];
+    const P = (st, al, runs) => B.push({ t: 'p', st, al, runs: runs.map(r => ({ ...r })) });
+    if (titulo) P('titulo1', 'qc', [{ text: titulo, bold: true }]);
     paras = doeJuntarAssinaturas(doeAjustesBase(paras));
     let anexoAnterior = false;
     paras.forEach((p, i) => {
@@ -710,23 +710,47 @@ class FolioRtf {
       if (p.pular) return;
       if (i === tituloIndex && titulo) return; // título do DOE substituído pelo título padronizado
       const aposTabela = i > 0 && paras[i - 1] && paras[i - 1].table;
-      if (p.table) { o += '\\pard \\s35 \\sl240\\slmult1 \\par\n' + this.table(p.table) + '\\pard \\s35 \\qc\\sl240\\slmult1 \\par\n'; return; }
-      if (p.blankBefore && i > 0 && !aposTabela && !(i === tituloIndex + 1 && titulo)) o += BODY + '\\par\n';
+      if (p.table) { P('tabela', 'ql', []); B.push({ t: 'table', table: p.table }); P('tabela', 'qc', []); return; }
+      if (p.blankBefore && i > 0 && !aposTabela && !(i === tituloIndex + 1 && titulo)) P('normal', 'ql', []);
+      const negrito = p.parts.map(x => x.br ? x : { ...x, bold: true });
       if (p.center) {
         const k = doeTipoCentral(p);
         const anexoAnterior_ = eraAnexo && k !== 'assinatura' && paraTextoCurto(p);
-        if (k === 'assinatura') o += `\\pard \\s12 \\qc ${this.assinatura(p.parts)}\\par\n`;
-        else if (k === 'anexo' || anexoAnterior_) o += `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`;
-        else o += `\\pard \\qc\\sl0\\slmult1\\sb0\\sa0 ${this.runs(p.parts)}\\par\n`;
+        if (k === 'assinatura') P('assinatura', 'qc', this.assinaturaRuns(p.parts));
+        else if (k === 'anexo' || anexoAnterior_) P('titulo2', 'qc', negrito);
+        else P('normal', 'qc', p.parts);
         if (k === 'anexo') anexoAnterior = true;
       }
-      else if (doeTipoCentral(p) === 'anexo' && paraTextoCurto(p)) { o += `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(p.parts.map(x => x.br ? x : { ...x, bold: true }))}\\par\n`; anexoAnterior = true; }
-      else if (p.assinatura || doeEhAssinatura(p)) o += `\\pard \\s12 \\qc ${this.assinatura(p.parts)}\\par\n`; // base: assinatura sempre no estilo Assinatura, centralizada
-      else o += BODY + this.runs(p.parts) + '\\par\n';
+      else if (doeTipoCentral(p) === 'anexo' && paraTextoCurto(p)) { P('titulo2', 'qc', negrito); anexoAnterior = true; }
+      else if (p.assinatura || doeEhAssinatura(p)) P('assinatura', 'qc', this.assinaturaRuns(p.parts)); // base: assinatura sempre no estilo Assinatura, centralizada
+      else P('normal', 'ql', p.parts);
     });
-    if (rodape) o += `\\pard {\\b0${CH}\\fs24 ${rtfEsc(rodape)}\\par }\n`;
-    this.body += o;
+    if (rodape) P('rodape', 'ql', [{ text: rodape }]);
+    this.acts.push({ cabecalho: cabecalho || '', data: (data || '').replace(/-/g, '/'), origem: origem || '', blocks: B });
   }
+  block(b) {
+    if (b.t === 'table') return this.table(b.table);
+    const r = b.runs || [];
+    switch (b.st) {
+      case 'titulo1': return `\\pard \\s38 \\qc\\sl240\\slmult1\\sa200 ${this.runs(r, 32)}\\par\n`;
+      case 'titulo2': return `\\pard \\s39 \\qc\\sb216\\sa216 ${this.runs(r)}\\par\n`;
+      case 'assinatura': return `\\pard \\s12 \\qc ${this.runs(r)}\\par\n`;
+      case 'tabela': return `\\pard \\s35 ${b.al === 'qc' ? '\\qc' : ''}\\sl240\\slmult1 ${this.runs(r, 20)}\\par\n`;
+      case 'rodape': return `\\pard ${this.runs(r)}\\par\n`;
+      default:
+        if (b.al === 'qc') return `\\pard \\qc\\sl0\\slmult1\\sb0\\sa0 ${this.runs(r)}\\par\n`;
+        if (b.al === 'qj') return `\\pard \\qj\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 ${this.runs(r)}\\par\n`;
+        return BODY + this.runs(r) + '\\par\n';
+    }
+  }
+  actRtf(a) {
+    const mk = rtfEsc(doeMarcador(a.cabecalho, a.origem, a.data));
+    const bk = mk ? `{\\*\\bkmkstart ${mk}}{\\*\\bkmkend ${mk}}` : '';
+    let o = `\\pard\\plain \\s1 ${NDOC} {\\b\\f0\\fs24 ${rtfEsc(a.cabecalho)}\\tab Data de Publica\\'e7\\'e3o no DO ${rtfEsc(a.data)}\\line Origem ${rtfEsc(a.origem)} \\line ${bk}\\par }\n`;
+    for (const b of a.blocks) o += this.block(b);
+    return o;
+  }
+  get body() { return this.acts.map(a => this.actRtf(a)).join(''); }
   table(t) {
     // tabelas largas (muitas colunas ou PDF em paisagem) usam a largura de página deitada, como nas fichas da base
     const nCols = Math.max(...t.rows.map(r => r.cells.length));
@@ -768,8 +792,8 @@ class FolioRtf {
       o += '\n';
       for (const c of row.cells) {
         const tx = c.vcont ? '' : c.text;
-        const quebra = /\S\s+(Ano|Placa|Chassi|Renavam|Cor|Modelo):/.test(tx);
-        const corpo = quebra ? tx.split(/\s+(?=(?:Ano|Placa|Chassi|Renavam|Cor|Modelo):)/).map(rtfEsc).join('\\line ') : rtfEsc(tx);
+        const quebra = tx.includes('\n') || /\S\s+(Ano|Placa|Chassi|Renavam|Cor|Modelo):/.test(tx);
+        const corpo = quebra ? tx.split(/\n|\s+(?=(?:Ano|Placa|Chassi|Renavam|Cor|Modelo):)/).map(rtfEsc).join('\\line ') : rtfEsc(tx);
         o += `\\pard\\intbl \\s35 ${quebra ? '\\ql' : '\\qc'}\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${corpo}\\cell}`;
       }
       o += '\\pard\\intbl \\row\n';
@@ -777,6 +801,7 @@ class FolioRtf {
     return o;
   }
   toBlob() {
+    const corpo = this.body; // gera antes: as tabelas registram cores na colortbl
     const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
     const st = '{\\stylesheet{\\s0\\qj\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 \\b0' + CH + '\\fs24 Normal;}'
       + `{\\s1${NDOC} \\b\\f0\\fs24 NDoc;}`
@@ -784,7 +809,7 @@ class FolioRtf {
       + `{\\s12\\qc \\b\\fs24\\cf0 Assinatura;}{\\s35\\sl240\\slmult1 \\b\\fs20\\cf0 Tabela;}`
       + `{\\s38\\qc\\sl240\\slmult1\\sa200 \\b\\fs32 T\\'edtulo 1;}{\\s39\\qc\\sb216\\sa216 \\b\\fs24\\cf0 T\\'edtulo 2;}}`;
     const doc = '{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset0 Calibri;}}' + ct + st
-      + '\\paperw12240\\paperh15840\\margl1800\\margt1440\\margr1800\\margb1440\\widowctrl\\sectd\n' + this.body + '}';
+      + '\\paperw12240\\paperh15840\\margl1800\\margt1440\\margr1800\\margb1440\\widowctrl\\sectd\n' + corpo + '}';
     return new Blob([doc], { type: 'application/rtf' });
   }
 }

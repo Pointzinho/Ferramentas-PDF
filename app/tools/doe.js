@@ -291,10 +291,10 @@ App.register({
           paras: info.paras, tituloIndex: info.tituloIndex, rodape: doeRodape(v.rodape, r, data) });
         if (v.rtf === 'separados') {
           const name = doeFileName(pattern, r, data, Util.pad(i + 1, String(alvo.length).length)) + '.rtf';
-          files.push({ name, blob: doc.toBlob() }); rtfNames.set(r, name); doc = new FolioRtf();
+          files.push({ name, blob: doc.toBlob(), rtfDoc: doc }); rtfNames.set(r, name); doc = new FolioRtf();
         } else rtfNames.set(r, base + '_folio.rtf');
       }
-      if (v.rtf === 'unico' && rtfNames.size) files.push({ name: base + '_folio.rtf', blob: doc.toBlob() });
+      if (v.rtf === 'unico' && rtfNames.size) files.push({ name: base + '_folio.rtf', blob: doc.toBlob(), rtfDoc: doc });
     }
     if (v.saida === 'separados') {
       const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';

@@ -532,9 +532,17 @@ function openTool(tool, root) {
       // nome quebra em _ - . / (e não no meio das palavras)
       const nome = el('span', { class: 'n', title: f.name });
       f.name.split(/(?<=[_\-./])/).forEach((pt, i) => { if (i) nome.append(el('wbr')); nome.append(pt); });
+      const tam = el('span', { class: 's' }, Util.fmtSize(f.blob.size));
+      const link = el('a', { class: 'btn rdl', href: url, download: short }, '⬇ Baixar');
+      // RTF do Folio: dá para ver e ajustar antes de baixar
+      const editar = f.rtfDoc && typeof abrirEditorRtf === 'function' && el('button', { class: 'btn rdl ed', type: 'button', title: 'Ver como vai para o Folio e ajustar parágrafos, quebras, estilos e texto',
+        onclick: () => abrirEditorRtf(f.rtfDoc, short, () => {
+          f.blob = f.rtfDoc.toBlob();
+          URL.revokeObjectURL(link.href); link.href = URL.createObjectURL(f.blob);
+          tam.textContent = Util.fmtSize(f.blob.size) + ' · editado';
+        }) }, '✎ Visualizar e editar');
       return el('div', { class: 'rrow' }, nome,
-        el('div', { class: 'rmeta' }, ext && el('span', { class: 'rext' }, ext), el('span', { class: 's' }, Util.fmtSize(f.blob.size)),
-          el('a', { class: 'btn rdl', href: url, download: short }, '⬇ Baixar')));
+        el('div', { class: 'rmeta' }, ext && el('span', { class: 'rext' }, ext), tam, editar, link));
     });
     const zipBtn = files.length > 1 && el('button', { class: 'btn big ok', onclick: async ev => {
       ev.target.disabled = true; ev.target.textContent = 'Gerando .zip…';
