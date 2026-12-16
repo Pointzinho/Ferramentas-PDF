@@ -1023,7 +1023,17 @@ class BoletimRtf extends FolioRtf {
     const B = [];
     const P = (st, al, runs) => B.push({ t: 'p', st, al, runs: runs.map(r => ({ ...r })) });
     const txt = p => paraText(p).replace(/\s+/g, ' ').trim();
-    const ps = paras.filter((p, i) => i > tituloIndex && !p.pular);
+    const ps0 = paras.filter((p, i) => i > tituloIndex && !p.pular);
+    // frase que o PDF quebrou num "§" no começo da linha: volta para o parágrafo anterior
+    const ps = [];
+    for (const p of ps0) {
+      const ant = ps[ps.length - 1];
+      if (ant && !ant.table && !p.table && !p.center && !ant.center && /^§/.test(txt(p)) && /[,a-zà-ÿ\d]$/.test(txt(ant)))
+        ps[ps.length - 1] = { ...ant, parts: ant.parts.concat([{ text: ' ' }], p.parts) };
+      else ps.push(p);
+    }
+    // "1 ) RECONHECE" → "1) RECONHECE"
+    for (const p of ps) if (p.parts && p.parts[0] && !p.parts[0].br) p.parts = [{ ...p.parts[0], text: p.parts[0].text.replace(/^(\s*\d+)\s+\)/, '$1)') }].concat(p.parts.slice(1));
     // assinatura final: depois do último "Registre-se e publique-se." (ou o último bloco nome,/cargo)
     let ia = -1;
     for (let i = ps.length - 1; i >= 0; i--) if (!ps[i].table && /^Registre-se/i.test(txt(ps[i]))) { ia = i + 1; break; }
