@@ -102,6 +102,10 @@ async function doePageItems(pg) {
   }));
 }
 
+/** Início/fim do texto visível do item (sem os espaços que o pdf.js conta na largura). */
+function doeIx0(it) { const n = it.str.length || 1; return it.x + it.w * (it.str.length - it.str.trimStart().length) / n; }
+function doeIx1(it) { const n = it.str.length || 1; return it.x + it.w * it.str.trimEnd().length / n; }
+
 /** Agrupa itens em linhas (y para baixo). */
 function doeItemsToLines(items, H) {
   const rows = [];
@@ -123,7 +127,7 @@ function doeItemsToLines(items, H) {
       if (prev && prev.bold === it.bold) prev.text += s; else spans.push({ text: s, bold: it.bold });
     }
     const text = spans.map(s => s.text).join('').replace(/\s+/g, ' ').trim();
-    return { y: r.y, size: r.size, x0: r.items[0].x, x1: Math.max(...r.items.map(i => i.x + i.w)), spans, text };
+    return { y: r.y, size: r.size, x0: r.items[0].x, x1: Math.max(...r.items.map(i => i.str.trim() ? doeIx1(i) : i.x)), spans, text };
   }).filter(l => l.text).sort((a, b) => a.y - b.y);
 }
 
@@ -252,7 +256,16 @@ function doeTablesFaixa(fills, items, H, regradas) {
       const cs = its.filter(it => col(cx(it)) === i).sort((p, q) => (q.y - p.y) || (p.x - q.x));
       cs.forEach(it => usados.add(it));
       const txt = doeItemsToLines(cs, H).map(l => l.text).join(linha ? ' ' : ' ').replace(/\s+/g, ' ').trim();
-      return { x0, x1: bx[i + 1], text: txt, bold: cs.length > 0 && cs.every(it => it.bold || !it.str.trim()), fill: null, vcont: false };
+      // alinhamento como no PDF: folga à esquerda × à direita do texto dentro da coluna
+      let al = 'qc', li = 0;
+      const vis = cs.filter(it => it.str.trim());
+      if (vis.length) {
+        const a0 = Math.min(...vis.map(doeIx0)), a1 = Math.max(...vis.map(doeIx1));
+        const fe = a0 - x0, fd = bx[i + 1] - a1;
+        if (Math.abs(fe - fd) <= Math.max(2, (fe + fd) * 0.2)) al = 'qc';
+        else if (fe < fd) { al = 'ql'; li = Math.max(0, fe - 2); } else al = 'qr';
+      }
+      return { x0, x1: bx[i + 1], text: txt, bold: cs.length > 0 && cs.every(it => it.bold || !it.str.trim()), fill: null, vcont: false, al, li };
     });
     // cabeçalho
     const cab = items.filter(it => cy(it) >= hBot - 1.5 && cy(it) <= hTop + 1.5 && cx(it) > left && cx(it) < right);
@@ -273,15 +286,21 @@ function doeTablesFaixa(fills, items, H, regradas) {
       if (rows.length > 1 && !passo) passo = gap;
       const cs = celulas(l.its, true);
       const cheias = cs.filter(c => c.text);
-      // linha só com a 1ª coluna (grupo: "MOTOS E CICLOS", "A.ANGELO"): uma célula na largura toda
-      if (cheias.length === 1 && cs[0].text) rows.push({ top: l.y, bot: l.y, cells: [{ ...cs[0], x0: left, x1: right, bold: true }] });
-      else rows.push({ top: l.y, bot: l.y, cells: cs });
+      // linha só com a 1ª coluna (grupo: "MOTOS E CICLOS", "A.ANGELO") fica como no PDF: negrito, com o recuo dele
+      rows.push({ top: l.y, bot: l.y, cells: cs, grupo: cheias.length === 1 && !!cs[0].text });
       ultimo = l.y;
     }
     if (rows.length < 2) continue;
+    // dados: alinhamento que predomina em cada coluna (números à direita, textos à esquerda)
+    for (let c = 0; c < bx.length - 1; c++) {
+      const votos = {};
+      rows.slice(1).filter(r => !r.grupo).forEach(r => { const x = r.cells[c]; if (x && x.text) votos[x.al] = (votos[x.al] || 0) + 1; });
+      const top = Object.keys(votos).sort((p, q) => votos[q] - votos[p])[0];
+      if (top) rows.slice(1).filter(r => !r.grupo).forEach(r => { const x = r.cells[c]; x.al = top; if (top !== 'ql') x.li = 0; });
+    }
     cab.forEach(it => usados.add(it));
     const sig = rows[0].cells.map(c => c.text).join('|');
-    tabelas.push({ left, right, top: H - hTop, bottom: H - ultimo, rows, used: usados, faixa: true, semBordas: true, sig });
+    tabelas.push({ left, right, top: H - hTop, bottom: H - ultimo, rows, used: usados, faixa: true, semBordas: true, sig, fonte: Math.max(...cab.concat(corpo).map(it => it.size)) });
   }
   return tabelas;
 }
@@ -426,7 +445,8 @@ function doeParagraphs(blocks) {
     if (porPag.has(l.page)) continue;
     const daPag = lines.filter(m => m.page === l.page);
     // página quase só com tabela (poucas linhas de texto corrido): vale a margem do ato
-    porPag.set(l.page, daPag.filter(m => m.text.length > 40).length >= 3 ? margem(daPag) : geral);
+    const tab = blocks.find(b => b.type === 'table' && b.page === l.page && b.right - b.left > 200);
+    porPag.set(l.page, daPag.filter(m => m.text.length > 40).length >= 3 ? margem(daPag) : tab ? { left: tab.left, right: tab.right } : geral);
   }
   let left = geral.left, right = geral.right;
   for (const l of lines) {
@@ -650,6 +670,7 @@ function doeTipoCentral(p) {
   if (/^ANEXO\b/i.test(tx)) return 'anexo';
   if (DIVISAO.test(tx)) return 'titulo2';
   const linhas = tx.split('\n').map(s => s.trim()).filter(Boolean);
+  if (doeCabecalhoInstitucional(linhas)) return 'normal';
   if (linhas.length >= 2 && linhas.length <= 5 && linhas.slice(1).some(l => CARGOS.test(l))) return 'assinatura';
   if (linhas.length === 1 && CARGOS.test(tx) && tx.length < 90 && !/[:;]$/.test(tx)) return 'assinatura';
   if (linhas.length <= 2 && /^[A-ZÀ-Ý][A-Za-zÀ-ÿ .'-]+,$/.test(linhas[0] || '')) return 'assinatura';
@@ -716,7 +737,12 @@ function doeEhAssinatura(p) {
   if (!primeiro || !primeiro.bold) return false;
   const nome = linhas[0];
   if (!/^[A-ZÀ-Ý][A-Za-zÀ-ÿ .'-]{4,70},?$/.test(nome) || /[:;]$/.test(nome) || /^(Art|Par[áa]grafo|RESOLVE|DECRETA|CONSIDERANDO)/i.test(nome)) return false;
+  if (doeCabecalhoInstitucional(linhas)) return false;
   return linhas.slice(1).some(l => CARGOS.test(l));
+}
+// "ESTADO DO RIO GRANDE DO SUL / SECRETARIA DA FAZENDA / BASE DE CÁLCULO…": cabeçalho de anexo, não assinatura
+function doeCabecalhoInstitucional(linhas) {
+  return linhas.length >= 2 && !/,$/.test(linhas[0]) && linhas.every(l => isUpper(l)) && /^(ESTADO DO|GOVERNO DO|SECRETARIA|PROCURADORIA|PODER)/.test(linhas[0]);
 }
 
 
@@ -921,9 +947,11 @@ class FolioRtf {
       const have = wd.slice(c.i0, c.i1).reduce((p, q) => p + q, 0), want = tw(c.n);
       if (want > have) for (let i = c.i0; i < c.i1; i++) wd[i] += (want - have) / (c.i1 - c.i0);
     }
+    if (t.semBordas) wd = bx.slice(1).map((x, i) => (x - bx[i]) * 20); // tabela sem réguas: proporções do PDF
     const sumNeed = wd.reduce((p, q) => p + q, 0);
     // não coube: diminui a fonte da tabela (até 7 pt) antes de apertar as colunas
-    const fs = sumNeed > total ? Math.max(14, Math.floor(20 * total / sumNeed) - 1) : 20;
+    const fs = t.semBordas ? 14 : sumNeed > total ? Math.max(14, Math.floor(20 * total / sumNeed) - 1) : 20;
+    const escala = total / Math.max(1, bx[bx.length - 1] - bx[0]); // twips por ponto do PDF
     if (sumNeed >= total) wd = wd.map(w => w * total / sumNeed);
     else { const rest = total - sumNeed; wd = wd.map((w, i) => w + rest * (bx[i + 1] - bx[i]) / Math.max(1, bx[bx.length - 1] - bx[0])); }
     const cx = [0]; wd.forEach(w => cx.push(cx[cx.length - 1] + w));
@@ -940,17 +968,18 @@ class FolioRtf {
       for (const c of row.cells) {
         if (c.vcont) o += '\\clvmrg'; else if (c.vfirst) o += '\\clvmgf';
         o += t.semBordas ? '\\clvertalc' : '\\clvertalc\\clbrdrl\\brdrs\\brdrw15\\brdrcf0\\clbrdrr\\brdrs\\brdrw15\\brdrcf0\\clbrdrt\\brdrs\\brdrw15\\brdrcf0\\clbrdrb\\brdrs\\brdrw15\\brdrcf0';
-        if (c.fill) o += `\\clcfpat${this.color(c.fill)}\\clshdng10000`;
+        if (c.fill) { const k = this.color(c.fill); o += `\\clcfpat${k}\\clcbpat${k}\\clshdng10000`; }
         o += `\\cellx${cellX(c.x1)}`;
       }
       o += '\n';
       for (const c of row.cells) {
         const tx = c.vcont ? '' : c.text;
-        if (!tx && t.semBordas) { o += '\\pard\\intbl \\s35 \\cell'; continue; } // célula vazia enxuta (tabelas de milhares de linhas)
+        if (!tx && t.semBordas) { o += '\\pard\\intbl \\s35 \\cell'; continue; }
+        if (row.grupo) c.bold = true; // célula vazia enxuta (tabelas de milhares de linhas)
         const quebra = tx.includes('\n') || /\S\s+(Ano|Placa|Chassi|Renavam|Cor|Modelo):/.test(tx);
         const corpo = quebra ? tx.split(/\n|\s+(?=(?:Ano|Placa|Chassi|Renavam|Cor|Modelo):)/).map(rtfEsc).join('\\line ') : rtfEsc(tx);
-        const larga = t.semBordas && (row.cells.length === 1 || c === row.cells[0]); // descrição/grupo à esquerda
-        o += `\\pard\\intbl \\s35 ${quebra || larga ? '\\ql' : '\\qc'}\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${corpo}\\cell}`;
+        const al = quebra ? '\\ql' : t.semBordas && c.al ? '\\' + c.al + (c.li ? `\\li${Math.round(c.li * escala)}` : '') : '\\qc';
+        o += `\\pard\\intbl \\s35 ${al}\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${corpo}\\cell}`;
       }
       o += '\\pard\\intbl \\row\n';
     }
