@@ -84,7 +84,16 @@ async function doeAnalyze(entry, onProgress) {
         if (ps.length) prot = ps[ps.length - 1];
       }
       const c = parseComment(text);
-      let from = c.from, to = c.to, auto = false;
+      let from = c.from, to = c.to, auto = false, doePag = c.doePag;
+      // PDF com várias edições juntas: "(p. 4-367) - 4ª Edição" são páginas do DOE daquela edição, não do PDF.
+      // Se o ato (protocolo/comentário) não está dentro dessas páginas, desloca o intervalo para começar nele.
+      // (o ato começa na página do protocolo; sem protocolo, vale a página do comentário se estiver fora do intervalo)
+      const inicio = prot ? prot.page : n;
+      if (from && !c.doePag && to >= from && (prot ? inicio !== from : !(inicio >= from && inicio <= to))) {
+        const desl = inicio - from;
+        doePag = from === to ? String(from) : `${from}-${to}`;
+        from += desl; to = Math.min(d.numPages, to + desl);
+      }
       if (!from || from < 1 || to > d.numPages || to < from) {
         // sem "(p. X-Y)" no comentário: vai do protocolo até o próximo protocolo
         auto = true;
@@ -103,7 +112,7 @@ async function doeAnalyze(entry, onProgress) {
         }
         to = Math.max(to, n, from);
       }
-      rows.push({ id: rows.length + 1, use: true, page: n, kind: a.subtype, author, comment: c.text, orgao: c.orgao, protocolo: prot ? prot.num : '', protPage: prot ? prot.page : null, doePag: c.doePag, range: from === to ? String(from) : `${from}-${to}`, auto });
+      rows.push({ id: rows.length + 1, use: true, page: n, kind: a.subtype, author, comment: c.text, orgao: c.orgao, protocolo: prot ? prot.num : '', protPage: prot ? prot.page : null, doePag, range: from === to ? String(from) : `${from}-${to}`, auto });
     }
   }
   return { rows, pages: d.numPages, data: await doeDate(d, entry.name) };
@@ -131,7 +140,7 @@ function doeSlug(s) {
 }
 /** Monta o nome: DOE_{data}_p.{paginas}_{comentario} */
 function doeFileName(pattern, r, data, n) {
-  const [a, b] = String(r.range).split(/\s*-\s*/).map(x => parseInt(x, 10));
+  const [a, b] = String(r.doePag || r.range).split(/\s*-\s*/).map(x => parseInt(x, 10)); // páginas do DOE
   const pag = Util.pad(a, 3) + (b && b !== a ? '-' + Util.pad(b, 3) : '');
   const semPag = r.comment.replace(/\s*\(\s*p[^)]*\)/i, '');
   const vars = {
@@ -230,7 +239,7 @@ App.register({
         el('td', {}, el('div', { class: 'dprot' },
           el('input', { class: 'ffield mono', value: r.protocolo, placeholder: 'não encontrado', oninput: ev => { r.protocolo = ev.target.value.trim(); copyBtn.disabled = !r.protocolo; doeBtn.classList.toggle('disabled', !r.protocolo); if (r.protocolo) doeBtn.href = DOE_BUSCA(r.protocolo); else doeBtn.removeAttribute('href'); clearResults(); } }), copyBtn, doeBtn)),
         el('td', {}, el('input', { class: 'ffield mono pg', value: r.range, title: r.auto ? 'Detectado pelo próximo protocolo (o comentário não informa as páginas)' : 'Tirado do comentário',
-          oninput: ev => { r.range = ev.target.value; r.auto = false; clearResults(); } }), r.auto && el('div', { class: 'dsub warn' }, 'detectado')));
+          oninput: ev => { r.range = ev.target.value; r.auto = false; clearResults(); } }), r.auto && el('div', { class: 'dsub warn' }, 'detectado'), !r.auto && r.doePag && r.doePag !== r.range && el('div', { class: 'dsub' }, `páginas do PDF · DOE p. ${r.doePag}`)));
     }));
     draw();
     state.custom.redraw = draw;
