@@ -5,12 +5,12 @@
  * Enter = novo parágrafo · Shift+Enter = quebra de linha. */
 
 const ED_ESTILOS = [
-  ['normal', 'Nível normal'], ['titulo1', 'Título 1'], ['titulo2', 'Título 2 (subtítulos)'], ['anexo', 'Anexo'], ['assinatura', 'Assinatura'],
+  ['normal', 'Nível normal'], ['titulo1', 'Título 1'], ['titulo2', 'Título 2 (subtítulos)'], ['anexo', 'Anexo'], ['subtitulo', 'Subtítulo (boletins)'], ['alteracao', 'Alteração'], ['assinatura', 'Assinatura'],
   ['tabela', 'Linha da tabela (vazia)'], ['rodape', 'Rodapé (Publicado no DOE…)'],
 ];
 const ED_AL = { ql: 'left', qc: 'center', qj: 'justify' }; // sem valor = herda o alinhamento do estilo
 const ED_AL_INV = { left: 'ql', start: 'ql', center: 'qc', justify: 'qj' };
-const ED_HERDA = new Set(['titulo1', 'titulo2', 'anexo', 'assinatura']); // estilos que já são centralizados
+const ED_HERDA = new Set(['titulo1', 'titulo2', 'anexo', 'assinatura', 'subtitulo', 'alteracao']); // estilos que já são centralizados
 
 function abrirEditorRtf(doc, titulo, onSave) {
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* ok */ }
@@ -104,7 +104,8 @@ function abrirEditorRtf(doc, titulo, onSave) {
     body.addEventListener('input', marcarQuebras);
     body.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.shiftKey) { ev.preventDefault(); snap(); inserirQuebra(); } });
     const sec = el('section', { class: 'ed-ato' },
-      el('div', { class: 'ed-ndoc' },
+      a.boletim ? el('div', { class: 'ed-ndoc', style: { textAlign: 'center', borderColor: 'transparent' } }, inp('cabecalho', '60%'))
+      : el('div', { class: 'ed-ndoc' },
         el('div', {}, inp('cabecalho', '55%'), el('span', { class: 'ed-tab' }, 'Data de Publicação no DO '), inp('data', '7.5em')),
         el('div', {}, el('span', {}, 'Origem '), inp('origem', '10em'))),
       body);

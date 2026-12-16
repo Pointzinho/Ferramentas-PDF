@@ -155,6 +155,7 @@ function doeFileName(pattern, r, data, n) {
 
 /** Comentários que não precisam de PDF (ex.: Afastamento/Afastamentos). */
 const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const doeEhBoletim = r => /\bboletim\b/i.test(r.comment || '');
 function doeSemPdf(r, v) {
   const keys = String(v.semPdf || '').split(/[,;]/).map(k => semAcento(k).trim()).filter(Boolean);
   const c = semAcento(r.comment);
@@ -208,6 +209,12 @@ App.register({
       const f = r.folio ||= { cabecalho: '', origem: '', titulo: '', carregando: true };
       const inp = (k, ph, cls, area) => el(area ? 'textarea' : 'input', { class: 'ffield ' + (cls || ''), value: f[k], rows: area ? 2 : null, placeholder: f.carregando ? 'carregando…' : ph,
         oninput: ev => { f[k] = ev.target.value; f.editado = true; clearResults(); } });
+      const pagRtf = el('label', {}, 'Páginas do RTF', el('input', { class: 'ffield mono', value: f.paginasRtf || '', placeholder: 'ato inteiro — ou ex.: 248-250, 260',
+        title: 'Páginas do PDF que entram no RTF (independente do recorte em PDF). Vazio = do protocolo até o próximo ato.',
+        oninput: ev => { f.paginasRtf = ev.target.value; clearResults(); } }));
+      if (doeEhBoletim(r)) return el('div', { class: 'folio' },
+        el('label', {}, 'Boletim (vai para a base de boletins)', inp('cabecalho', 'Ex: BOLETIM  196 - 2026')), pagRtf,
+        f.erro && el('div', { class: 'dsub warn' }, f.erro));
       return el('div', { class: 'folio' },
         el('div', { class: 'frow2' }, el('label', {}, 'Cabeçalho', inp('cabecalho', 'Ex: Portaria 236')), el('label', { class: 'or' }, 'Origem', inp('origem', 'SEMA'))),
         el('label', {}, 'Título', inp('titulo', 'Ex: Portaria SEMA N. 236, de 4 de dezembro de 2026.', '', true)),
@@ -235,7 +242,7 @@ App.register({
         el('td', {}, el('input', { type: 'checkbox', checked: r.use, onchange: ev => { r.use = ev.target.checked; ev.target.closest('tr').classList.toggle('off', !r.use); clearResults(); } })),
         el('td', { class: 'dcom' }, r.comment, el('div', { class: 'dsub' }, `${r.author || 'sem autor'} · página ${r.page}`,
           opts.saida !== 'lista' && doeSemPdf(r, opts) && el('span', { class: 'tag' }, 'sem PDF')),
-          opts.rtf !== 'nao' && !doeSemPdf(r, opts) && folioFields(r)),
+          opts.rtf !== 'nao' && (!doeSemPdf(r, opts) || doeEhBoletim(r)) && folioFields(r)),
         el('td', {}, el('div', { class: 'dprot' },
           el('input', { class: 'ffield mono', value: r.protocolo, placeholder: 'não encontrado', oninput: ev => { r.protocolo = ev.target.value.trim(); copyBtn.disabled = !r.protocolo; doeBtn.classList.toggle('disabled', !r.protocolo); if (r.protocolo) doeBtn.href = DOE_BUSCA(r.protocolo); else doeBtn.removeAttribute('href'); clearResults(); } }), copyBtn, doeBtn)),
         el('td', {}, el('input', { class: 'ffield mono pg', value: r.range, title: r.auto ? 'Detectado pelo próximo protocolo (o comentário não informa as páginas)' : 'Tirado do comentário',
@@ -282,7 +289,7 @@ App.register({
     if (v.rtf && v.rtf !== 'nao') {
       const d = await e.js();
       const pattern = v.nomeArq || 'DOE_{data}_p.{paginas}_{comentario}';
-      const alvo = sel.filter(r => !doeSemPdf(r, v));
+      const alvo = sel.filter(r => !doeSemPdf(r, v) || doeEhBoletim(r)); // boletim sempre gera o RTF da base de boletins
       let doc = new FolioRtf();
       for (let i = 0; i < alvo.length; i++) {
         const r = alvo[i];
@@ -301,6 +308,16 @@ App.register({
           if (sub) info = { ...(info || {}), paras: sub.paras, tituloIndex: sub.tituloIndex, cabecalho: (info && info.cabecalho) || sub.cabecalho, origem: (info && info.origem) || sub.origem, titulo: (info && info.titulo) || sub.titulo };
         }
         if (!info) continue;
+        if (info.boletim) {
+          // base de boletins: sempre um RTF por boletim, no formato dela
+          const m = /(\d+)\s*-\s*(\d{4})/.exec((f.cabecalho || '').trim());
+          const bol = m ? { num: +m[1], ano: +m[2] } : info.boletim;
+          const bd = new BoletimRtf();
+          bd.addBoletim({ num: bol.num, ano: bol.ano, paras: info.paras, tituloIndex: info.tituloIndex, rodape: doeRodape(v.rodape, r, data) });
+          const name = doeNomeBoletim(r, data, bol) + '.rtf';
+          files.push({ name, blob: bd.toBlob(), rtfDoc: bd }); rtfNames.set(r, name);
+          continue;
+        }
         doc.addAct({ cabecalho: (f.cabecalho || '').trim() || info.cabecalho, origem: (f.origem || '').trim() || info.origem || r.orgao, titulo: (f.titulo || '').trim() || info.titulo || doeTituloReserva(info, r, data), data,
           paras: info.paras, tituloIndex: info.tituloIndex, rodape: doeRodape(v.rodape, r, data) });
         if (v.rtf === 'separados') {

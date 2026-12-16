@@ -595,6 +595,9 @@ async function doeActInfo(d, r, data, paginas, maxPag) {
   const blocks = await doeActBlocks(d, r.protocolo || '\u0000', start, paginas, maxPag);
   const paras = doeParagraphs(blocks);
   if (!paras.length) return null;
+  // Boletim da PGE: vai para a base de boletins (outro formato)
+  const bol = /\bboletim\b/i.test(r.comment || '') ? doeBoletimInfo(paras) : null;
+  if (bol) return { paras, tituloIndex: bol.tituloIndex, boletim: bol, cabecalho: `BOLETIM  ${bol.num} - ${bol.ano}`, origem: '', titulo: '', truncado: !!blocks.truncado };
   // título do DOE = primeiro parágrafo centralizado em negrito logo no início
   const semNum = s => s.replace(/[\d\W_]+/g, '');
   let ti = -1;
@@ -999,6 +1002,95 @@ class FolioRtf {
       + '\\paperw12240\\paperh15840\\margl1800\\margt1440\\margr1800\\margb1440\\widowctrl\\sectd\n' + corpo + '}';
     return new Blob([doc], { type: 'application/rtf' });
   }
+}
+
+/* ===================== Base de Boletins (pidap_boletim) ===================== */
+function doeBoletimInfo(paras) {
+  for (let i = 0; i < Math.min(5, paras.length); i++) {
+    const p = paras[i]; if (p.table) break;
+    const m = /BOLETIM\s*(?:N\s*[º°o.]?)?\s*(\d+)\s*[\/\-]\s*(\d{4})/i.exec(paraText(p));
+    if (m) return { num: +m[1], ano: +m[2], tituloIndex: i };
+  }
+  return null;
+}
+const BOL_ROTULO = /^[A-ZÀ-Ý][A-ZÀ-Ý ./()-]{1,40}:\s/; // PROCESSO: / NOME: / CARGO: …
+
+/** RTF no padrão da base de boletins: NDoc "BOLETIM  N - AAAA" com destino BOLETIM_N_AAAA, portarias em
+ *  Subtítulo, todo o resto em Nível normal justificado com 12 pt depois, sem linhas vazias, e a assinatura
+ *  "Nome,↵Cargo.↵(Publicado no DOE em …)" num parágrafo só. */
+class BoletimRtf extends FolioRtf {
+  addBoletim({ num, ano, paras, tituloIndex, rodape }) {
+    const B = [];
+    const P = (st, al, runs) => B.push({ t: 'p', st, al, runs: runs.map(r => ({ ...r })) });
+    const txt = p => paraText(p).replace(/\s+/g, ' ').trim();
+    const ps = paras.filter((p, i) => i > tituloIndex && !p.pular);
+    // assinatura final: depois do último "Registre-se e publique-se." (ou o último bloco nome,/cargo)
+    let ia = -1;
+    for (let i = ps.length - 1; i >= 0; i--) if (!ps[i].table && /^Registre-se/i.test(txt(ps[i]))) { ia = i + 1; break; }
+    if (ia < 0) for (let i = ps.length - 1; i >= Math.max(0, ps.length - 3); i--) if (!ps[i].table && /^[^,\n]{3,70},$/.test(paraText(ps[i]).split('\n')[0].trim())) { ia = i; break; }
+    const corpo = ia >= 0 ? ps.slice(0, ia) : ps, fim = ia >= 0 ? ps.slice(ia) : [];
+    for (let i = 0; i < corpo.length; i++) {
+      const p = corpo[i];
+      if (p.table) { B.push({ t: 'table', table: p.table }); P('normal', '', []); continue; }
+      let parts = p.parts;
+      // afastamentos: PROCESSO:, NOME:, CARGO: … num parágrafo só, separados por quebra de linha
+      if (BOL_ROTULO.test(txt(p))) {
+        while (corpo[i + 1] && !corpo[i + 1].table && BOL_ROTULO.test(txt(corpo[i + 1]))) { parts = parts.concat([{ br: true }], corpo[i + 1].parts); i++; }
+      }
+      const t = txt(p);
+      const titulo = p.center && t.length < 200 && !/,$/.test(t);
+      if (titulo) P('subtitulo', 'qc', parts.map(x => x.br ? x : { ...x, bold: true }));
+      else P('normal', '', parts);
+    }
+    // assinatura: nome (negrito, com vírgula) ↵ cargo ↵ (Publicado no DOE …)
+    const linhas = fim.filter(p => !p.table).flatMap(p => paraText(p).split('\n')).map(l => l.trim()).filter(Boolean);
+    if (linhas.length) {
+      const nome = /,$/.test(linhas[0]) ? linhas[0] : linhas[0] + ',';
+      const runs = [{ text: nome, bold: true }];
+      for (const l of linhas.slice(1)) runs.push({ br: true }, { text: l });
+      if (rodape) runs.push({ br: true }, { text: rodape });
+      P('normal', '', runs);
+    } else if (rodape) P('normal', '', [{ text: rodape }]);
+    this.acts.push({ boletim: true, cabecalho: `BOLETIM  ${num} - ${ano}`, data: '', origem: '', blocks: B });
+  }
+  block(b) {
+    if (b.t === 'table') return super.block(b).replace(/\\s35 /g, ''); // células em Nível normal, como na base
+    const r = b.runs || [];
+    const N = al => `\\pard \\${al || 'qj'}\\sl0\\slmult1\\sb0\\sa240\\li0\\ri0\\fi0 `;
+    switch (b.st) {
+      case 'subtitulo': case 'titulo1': case 'titulo2': case 'anexo':
+        return `\\pard \\s24 \\qc\\sb180\\sa240 ${this.runs(r)}\\par\n`;
+      case 'alteracao': return `\\pard \\s10 \\qc\\sb180\\sa240\\li454\\ri454 ${this.runs(r)}\\par\n`;
+      case 'tabela': return '';
+      default: return `${N(b.al)}${this.runs(r)}\\par\n`;
+    }
+  }
+  actRtf(a) {
+    const m = /(\d+)\s*-\s*(\d{4})/.exec(a.cabecalho || '');
+    const bk = m ? `BOLETIM_${+m[1]}_${m[2]}` : '';
+    let o = `\\pard\\plain \\s2 \\qc\\sb180\\sa180 ${bk ? `{\\*\\bkmkstart ${bk}}{\\*\\bkmkend ${bk}}` : ''}{\\b\\f0\\fs32 ${rtfEsc(a.cabecalho)}\\par }\n`;
+    for (const b of a.blocks) o += this.block(b);
+    return o;
+  }
+  toBlob() {
+    const corpo = this.body;
+    const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
+    const st = '{\\stylesheet{\\s0\\qj\\sl0\\slmult1\\sb0\\sa200\\li0\\ri0\\fi0 \\fs24 N\\\'edvel normal;}'
+      + '{\\s2\\qc\\sb180\\sa180 \\b\\f0\\fs32 NDoc;}'
+      + '{\\s10\\qc\\sb180\\sa180\\li454\\ri454 \\b\\fs24 Altera\\\'e7\\\'e3o;}'
+      + '{\\s24\\qc\\sb180\\sa180 \\b\\fs24\\cf0 Subt\\\'edtulo;}'
+      + '{\\s25\\sl240\\slmult1\\sa0 \\b\\fs20\\cf0 Tabela;}}';
+    const doc = '{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset0 Calibri;}}' + ct + st
+      + '\\paperw12240\\paperh15840\\margl1800\\margt1440\\margr1800\\margb1440\\widowctrl\\sectd\n' + corpo + '}';
+    return new Blob([doc], { type: 'application/rtf' });
+  }
+}
+
+/** Nome do arquivo do boletim (guia): DOE_16-12-2026_p.042_Boletim_PGE-RS_196-2026 — "+" para 2 páginas, "-" para mais. */
+function doeNomeBoletim(r, data, bol) {
+  const [a, b] = String(r.doePag || r.range).split(/\s*-\s*/).map(x => parseInt(x, 10));
+  const pag = Util.pad(a, 3) + (b && b !== a ? (b === a + 1 ? '+' : '-') + Util.pad(b, 3) : '');
+  return `DOE_${data}_p.${pag}_Boletim_PGE-RS_${Util.pad(bol.num, 3)}-${bol.ano}`;
 }
 
 function doeRodape(tpl, r, data) {
