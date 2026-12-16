@@ -280,6 +280,11 @@ App.register({
         progress(i, alvo.length, `Montando RTF: ${r.comment}…`);
         const f = r.folio || {};
         let info = r.info || await doeActInfo(d, r, data);
+        // na leitura inicial só as primeiras 40 páginas; ato mais longo (tabelas enormes) é lido inteiro agora
+        if (info && info.truncado && !(f.paginasRtf || '').trim()) {
+          progress(i, alvo.length, `Montando RTF: ${r.comment} (ato longo, lendo todas as páginas)…`);
+          info = (await doeActInfo(d, r, data, null, d.numPages)) || info;
+        }
         if ((f.paginasRtf || '').trim()) {
           const pgs = Util.parsePages(f.paginasRtf, total);
           if (!pgs.length) throw new Error(`Páginas do RTF inválidas em "${r.comment}".`);

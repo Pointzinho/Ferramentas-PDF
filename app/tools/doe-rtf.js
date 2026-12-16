@@ -136,7 +136,7 @@ function doeTables(rects, items, H) {
   const vs = mergeSegs(rects.filter(r => r.x1 - r.x0 <= thin && r.y1 - r.y0 > 0.3 && r.y1 - r.y0 > r.x1 - r.x0 && isDark(r.fill))
     .map(r => ({ a: r.y0, b: r.y1, c: (r.x0 + r.x1) / 2 }))).filter(v => v.b - v.a > 3).map(v => ({ x: v.c, y0: v.a, y1: v.b, joints: v.joints || [] }));
   const fills = rects.filter(r => r.kind === 'fill' && r.x1 - r.x0 > thin && r.y1 - r.y0 > thin && !isWhite(r.fill) && !isDark(r.fill));
-  if (vs.length < 2) return [];
+  if (vs.length < 2) return doeTablesFaixa(fills, items, H, []);
   // agrupa segmentos que se tocam (união simples)
   const segs = [...hs.map(h => ({ x0: h.x0, x1: h.x1, y0: h.y, y1: h.y, h })), ...vs.map(v => ({ x0: v.x, x1: v.x, y0: v.y0, y1: v.y1, v }))];
   const parent = segs.map((_, i) => i);
@@ -220,7 +220,92 @@ function doeTables(rects, items, H) {
     const L = Math.min(...rows.flatMap(r => r.cells.map(c => c.x0))), R = Math.max(...rows.flatMap(r => r.cells.map(c => c.x1)));
     tables.push({ left: L, right: R, top: H - ys[0], bottom: H - ys[ys.length - 1], rows, used });
   }
-  return tables;
+  return tables.concat(doeTablesFaixa(fills, items.filter(it => !tables.some(t => t.used.has(it))), H, tables));
+}
+
+/** Tabela sem réguas, só com a faixa de cabeçalho pintada (ex.: base de cálculo do IPVA):
+ *  as células cinzas do cabeçalho dão as colunas; as linhas de texto abaixo, alinhadas a elas, são as linhas. */
+function doeTablesFaixa(fills, items, H, regradas) {
+  const dentro = f => regradas.some(t => (H - f.y1) >= t.top - 2 && (H - f.y0) <= t.bottom + 2);
+  const cand = fills.filter(f => f.y1 - f.y0 < 30 && f.x1 - f.x0 < 320 && !dentro(f)).sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0);
+  const grupos = [];
+  for (const f of cand) {
+    const g = grupos.find(g => Math.abs(g[0].y0 - f.y0) < 1.2 && Math.abs(g[0].y1 - f.y1) < 1.2);
+    if (g) g.push(f); else grupos.push([f]);
+  }
+  const tabelas = [];
+  for (const g0 of grupos) {
+    g0.sort((p, q) => p.x0 - q.x0);
+    // cadeia de células encostadas
+    const cad = [g0[0]];
+    for (const f of g0.slice(1)) { if (f.x0 - cad[cad.length - 1].x1 < 3 && f.x1 > cad[cad.length - 1].x1 + 2) cad.push(f); }
+    if (cad.length < 3) continue;
+    const bx = [cad[0].x0];
+    for (let i = 1; i < cad.length; i++) bx.push((cad[i - 1].x1 + cad[i].x0) / 2);
+    bx.push(cad[cad.length - 1].x1);
+    const left = bx[0], right = bx[bx.length - 1];
+    const hTop = Math.max(...cad.map(f => f.y1)), hBot = Math.min(...cad.map(f => f.y0));
+    const cx = it => it.x + it.w / 2, cy = it => it.y + it.size * 0.3;
+    const col = x => { for (let i = 0; i < bx.length - 1; i++) if (x >= bx[i] - 0.5 && x < bx[i + 1] + 0.5) return i; return -1; };
+    const usados = new Set();
+    const celulas = (its, linha) => bx.slice(0, -1).map((x0, i) => {
+      const cs = its.filter(it => col(cx(it)) === i).sort((p, q) => (q.y - p.y) || (p.x - q.x));
+      cs.forEach(it => usados.add(it));
+      const txt = doeItemsToLines(cs, H).map(l => l.text).join(linha ? ' ' : ' ').replace(/\s+/g, ' ').trim();
+      return { x0, x1: bx[i + 1], text: txt, bold: cs.length > 0 && cs.every(it => it.bold || !it.str.trim()), fill: null, vcont: false };
+    });
+    // cabeçalho
+    const cab = items.filter(it => cy(it) >= hBot - 1.5 && cy(it) <= hTop + 1.5 && cx(it) > left && cx(it) < right);
+    const rows = [{ top: hTop, bot: hBot, cells: celulas(cab).map((c, i) => ({ ...c, bold: true, fill: cad[i].fill })) }];
+    // corpo: linhas de texto abaixo, enquanto continuarem dentro das colunas
+    const corpo = items.filter(it => cy(it) < hBot - 0.5 && cx(it) > left - 2 && cx(it) < right + 2 && it.str.trim());
+    const linhas = [];
+    for (const it of corpo.sort((p, q) => q.y - p.y)) {
+      const l = linhas[linhas.length - 1];
+      if (l && Math.abs(l.y - it.y) < it.size * 0.6) l.its.push(it); else linhas.push({ y: it.y, its: [it] });
+    }
+    let ultimo = hBot, passo = null;
+    for (const l of linhas) {
+      const gap = ultimo - l.y;
+      if (passo && gap > Math.max(passo * 3.5, 14)) break;
+      // linha de parágrafo comum (atravessa colunas) encerra a tabela
+      if (l.its.some(it => it.x < left - 3 || it.x + it.w > right + 3 || col(it.x + 1) !== col(it.x + it.w - 1) && col(it.x + it.w - 1) - col(it.x + 1) > 1)) break;
+      if (rows.length > 1 && !passo) passo = gap;
+      const cs = celulas(l.its, true);
+      const cheias = cs.filter(c => c.text);
+      // linha só com a 1ª coluna (grupo: "MOTOS E CICLOS", "A.ANGELO"): uma célula na largura toda
+      if (cheias.length === 1 && cs[0].text) rows.push({ top: l.y, bot: l.y, cells: [{ ...cs[0], x0: left, x1: right, bold: true }] });
+      else rows.push({ top: l.y, bot: l.y, cells: cs });
+      ultimo = l.y;
+    }
+    if (rows.length < 2) continue;
+    cab.forEach(it => usados.add(it));
+    const sig = rows[0].cells.map(c => c.text).join('|');
+    tabelas.push({ left, right, top: H - hTop, bottom: H - ultimo, rows, used: usados, faixa: true, semBordas: true, sig });
+  }
+  return tabelas;
+}
+
+/** A mesma tabela de faixa continuando nas páginas seguintes (cabeçalho e títulos repetidos) vira uma tabela só. */
+function doeUnirTabelas(blocks) {
+  const norm = t => String(t || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const out = [];
+  for (const b of blocks) {
+    if (b.type === 'table' && b.faixa) {
+      let k = out.length - 1;
+      const entre = [];
+      while (k >= 0 && out[k].type === 'line') { entre.unshift(out[k]); k--; }
+      const ant = k >= 0 ? out[k] : null;
+      if (ant && ant.type === 'table' && ant.faixa && ant.sig === b.sig && ant.page !== b.page && entre.every(l => l.page === b.page && ant.antes.has(norm(l.text)))) {
+        out.length = k + 1;
+        ant.rows = ant.rows.concat(b.rows.slice(1));
+        continue;
+      }
+      b.antes = new Set(out.filter(x => x.type === 'line' && x.page === b.page).slice(-8).map(l => norm(l.text)));
+    }
+    out.push(b);
+  }
+  return out;
 }
 /** Junta segmentos colineares (mesmo c) que se tocam ou quase. */
 function mergeSegs(segs) {
@@ -264,12 +349,12 @@ const DOE_ADDR = /(^|\s)(Av\.|Avenida|Rua|R\.|Praça|Pça\.?|Palácio|Estrada|Ro
 const isUpper = t => /[A-ZÁÉÍÓÚÂÊÔÃÕÇ]/.test(t) && t === t.toUpperCase();
 
 /** Blocos do ato: do protocolo informado até o próximo "Protocolo:". */
-async function doeActBlocks(d, protNum, startPage, paginas) {
+async function doeActBlocks(d, protNum, startPage, paginas, maxPag = 40) {
   const out = [];
   let started = false;
   // páginas escolhidas para o RTF: começa no protocolo se ele estiver na 1ª delas; senão, do topo da página
   const lista = paginas && paginas.length ? paginas : null;
-  const seq = lista || Array.from({ length: Math.min(d.numPages, startPage + 40) - startPage + 1 }, (_, i) => startPage + i);
+  const seq = lista || Array.from({ length: Math.min(d.numPages, startPage + maxPag) - startPage + 1 }, (_, i) => startPage + i);
   if (lista) {
     const prim = (await doePageBlocks(await d.getPage(lista[0]))).some(b => b.type === 'line' && DOE_PROT.test(b.text) && b.text.includes(protNum));
     if (!prim) started = true;
@@ -279,14 +364,17 @@ async function doeActBlocks(d, protNum, startPage, paginas) {
     for (const b of blocks) {
       if (b.type === 'line' && DOE_PROT.test(b.text)) {
         if (!started) { if (b.text.includes(protNum)) { started = true; continue; } else continue; }
-        return trimNextHeader(out);
+        return doeUnirTabelas(trimNextHeader(out));
       }
       if (!started) continue;
       out.push({ ...b, page: n });
     }
     if (!started && !lista && n === startPage) return [];
   }
-  return trimNextHeader(out);
+  const fim = doeUnirTabelas(trimNextHeader(out));
+  // acabou o limite de páginas sem achar o próximo ato: o ato continua (ex.: tabelas de centenas de páginas)
+  if (!lista && seq[seq.length - 1] < d.numPages) fim.truncado = true;
+  return fim;
 }
 
 /** Tira do fim o cabeçalho do próximo ato (seção, órgão, endereço). */
@@ -334,7 +422,12 @@ function doeParagraphs(blocks) {
     return { left: moda(ref.map(l => l.x0), Math.min), right: moda(ref.map(l => l.x1), Math.max) };
   };
   const geral = margem(lines), porPag = new Map();
-  for (const l of lines) { if (!porPag.has(l.page)) porPag.set(l.page, margem(lines.filter(m => m.page === l.page))); }
+  for (const l of lines) {
+    if (porPag.has(l.page)) continue;
+    const daPag = lines.filter(m => m.page === l.page);
+    // página quase só com tabela (poucas linhas de texto corrido): vale a margem do ato
+    porPag.set(l.page, daPag.filter(m => m.text.length > 40).length >= 3 ? margem(daPag) : geral);
+  }
   let left = geral.left, right = geral.right;
   for (const l of lines) {
     const m = porPag.get(l.page) || geral, w = m.right - m.left, c = (m.left + m.right) / 2;
@@ -476,10 +569,10 @@ function doeMarcador(cabecalho, origem, data) {
 }
 
 /** Extrai o ato e devolve parágrafos + sugestões de título/cabeçalho/origem. */
-async function doeActInfo(d, r, data, paginas) {
+async function doeActInfo(d, r, data, paginas, maxPag) {
   if (!r.protocolo && !(paginas && paginas.length)) return null;
   const start = r.protPage || parseInt(String(r.range), 10) || r.page;
-  const blocks = await doeActBlocks(d, r.protocolo || '\u0000', start, paginas);
+  const blocks = await doeActBlocks(d, r.protocolo || '\u0000', start, paginas, maxPag);
   const paras = doeParagraphs(blocks);
   if (!paras.length) return null;
   // título do DOE = primeiro parágrafo centralizado em negrito logo no início
@@ -538,12 +631,12 @@ async function doeActInfo(d, r, data, paginas) {
       sug.cabecalho = 'Súmula do Termo de Utilização de Veículo Particular em Serviço' + (ex ? ' ' + ex.slice(1).join('') : '');
       sug.origem = orig;
       sug.titulo = `Súmula ${orig} do Termos de Acordo para Utilização de Veículo Particular em Serviço` + (dd ? `, de ${dataExt(dd, MESES_EXT[mm - 1], aa)}` : '');
-      return { paras, tituloIndex: ti, ...sug };
+      return { paras, tituloIndex: ti, truncado: !!blocks.truncado, ...sug };
     }
   }
   // base: atos sem número separam o complemento com travessão ("Concessão de Licença Prêmio – Quadro de Pessoal da PGE")
   if (sug.titulo && !/\bN\.\s/.test(sug.titulo)) sug.titulo = sug.titulo.replace(/ - /g, ' – ');
-  return { paras, tituloIndex: ti, ...sug };
+  return { paras, tituloIndex: ti, truncado: !!blocks.truncado, ...sug };
 }
 
 
@@ -846,16 +939,18 @@ class FolioRtf {
       o += '\\trowd\\trgaph75\\trqc\\trleft-75\\trautofit1 ';
       for (const c of row.cells) {
         if (c.vcont) o += '\\clvmrg'; else if (c.vfirst) o += '\\clvmgf';
-        o += '\\clvertalc\\clbrdrl\\brdrs\\brdrw15\\brdrcf0\\clbrdrr\\brdrs\\brdrw15\\brdrcf0\\clbrdrt\\brdrs\\brdrw15\\brdrcf0\\clbrdrb\\brdrs\\brdrw15\\brdrcf0';
+        o += t.semBordas ? '\\clvertalc' : '\\clvertalc\\clbrdrl\\brdrs\\brdrw15\\brdrcf0\\clbrdrr\\brdrs\\brdrw15\\brdrcf0\\clbrdrt\\brdrs\\brdrw15\\brdrcf0\\clbrdrb\\brdrs\\brdrw15\\brdrcf0';
         if (c.fill) o += `\\clcfpat${this.color(c.fill)}\\clshdng10000`;
         o += `\\cellx${cellX(c.x1)}`;
       }
       o += '\n';
       for (const c of row.cells) {
         const tx = c.vcont ? '' : c.text;
+        if (!tx && t.semBordas) { o += '\\pard\\intbl \\s35 \\cell'; continue; } // célula vazia enxuta (tabelas de milhares de linhas)
         const quebra = tx.includes('\n') || /\S\s+(Ano|Placa|Chassi|Renavam|Cor|Modelo):/.test(tx);
         const corpo = quebra ? tx.split(/\n|\s+(?=(?:Ano|Placa|Chassi|Renavam|Cor|Modelo):)/).map(rtfEsc).join('\\line ') : rtfEsc(tx);
-        o += `\\pard\\intbl \\s35 ${quebra ? '\\ql' : '\\qc'}\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${corpo}\\cell}`;
+        const larga = t.semBordas && (row.cells.length === 1 || c === row.cells[0]); // descrição/grupo à esquerda
+        o += `\\pard\\intbl \\s35 ${quebra || larga ? '\\ql' : '\\qc'}\\sl240\\slmult1 {${c.bold ? '\\b' : '\\b0'}${CH}\\fs${fs} ${corpo}\\cell}`;
       }
       o += '\\pard\\intbl \\row\n';
     }
