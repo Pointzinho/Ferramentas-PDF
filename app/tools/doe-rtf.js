@@ -993,11 +993,11 @@ class FolioRtf {
     const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
     // Estilo 0 com o nome "Nível normal": o Folio liga o texto comum ao Nível normal e mantém o negrito.
     // (com o nome "Normal" ele cria um estilo à parte; sem estilo 0 o negrito some; sem nome vira "Parágrafo")
-    const st = '{\\stylesheet{\\s0\\qj \\fs24 N\\\'edvel normal;}'
+    const st = '{\\stylesheet{\\s0\\qj\\sl0\\slmult1\\sb0\\sa0\\li0\\ri0\\fi0 \\b0\\i0\\ul0\\strike0\\v0\\expnd0\\expndtw0\\outl0\\shad0\\f0\\fs24\\cf0\\nosupersub N\\\'edvel normal;}'
       + `{\\s1${NDOC} \\b\\f0\\fs24 NDoc;}`
-      + `{\\s10\\qc\\sb180\\sa180 \\b\\fs24 Altera\\'e7\\'e3o;}{\\s11\\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 \\b\\fs24\\cf0 Anexo;}`
-      + `{\\s12\\qc \\b\\fs24\\cf0 Assinatura;}{\\s35\\sl240\\slmult1 \\b\\fs20\\cf0 Tabela;}`
-      + `{\\s38\\qc\\sl240\\slmult1\\sa200 \\b\\fs32 T\\'edtulo 1;}{\\s39\\qc\\sb216\\sa216 \\b\\fs24\\cf0 T\\'edtulo 2;}}`;
+      + `{\\s10\\qc\\sb180\\sa180 \\b\\f0\\fs24 Altera\\'e7\\'e3o;}{\\s11\\qc\\sa200\\brdrb\\brdrs\\brdrw14\\brsp0\\brdrcf1 \\b\\f0\\fs24\\cf0 Anexo;}`
+      + `{\\s12\\qc \\b\\f0\\fs24\\cf0 Assinatura;}{\\s35\\sl240\\slmult1 \\b\\f0\\fs20\\cf0 Tabela;}`
+      + `{\\s38\\qc\\sl240\\slmult1\\sa200 \\b\\f0\\fs32 T\\'edtulo 1;}{\\s39\\qc\\sb216\\sa216 \\b\\f0\\fs24\\cf0 T\\'edtulo 2;}}`;
     const doc = '{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset0 Calibri;}}' + ct + st
       + '\\paperw12240\\paperh15840\\margl1800\\margt1440\\margr1800\\margb1440\\widowctrl\\sectd\n' + corpo + '}';
     return new Blob([doc], { type: 'application/rtf' });
@@ -1085,11 +1085,11 @@ class BoletimRtf extends FolioRtf {
   toBlob() {
     const corpo = this.body;
     const ct = '{\\colortbl' + this.colors.map(c => `\\red${c[0]}\\green${c[1]}\\blue${c[2]};`).join('') + '}';
-    const st = '{\\stylesheet{\\s0\\qj\\sl0\\slmult1\\sb0\\sa200\\li0\\ri0\\fi0 \\fs24 N\\\'edvel normal;}'
+    const st = '{\\stylesheet{\\s0\\qj\\sl0\\slmult1\\sb0\\sa200\\li0\\ri0\\fi0 \\b0\\i0\\ul0\\strike0\\v0\\expnd0\\expndtw0\\outl0\\shad0\\f0\\fs24\\cf0\\nosupersub N\\\'edvel normal;}'
       + '{\\s2\\qc\\sb180\\sa180 \\b\\f0\\fs32 NDoc;}'
-      + '{\\s10\\qc\\sb180\\sa180\\li454\\ri454 \\b\\fs24 Altera\\\'e7\\\'e3o;}'
-      + '{\\s24\\qc\\sb180\\sa180 \\b\\fs24\\cf0 Subt\\\'edtulo;}'
-      + '{\\s25\\sl240\\slmult1\\sa0 \\b\\fs20\\cf0 Tabela;}}';
+      + '{\\s10\\qc\\sb180\\sa180\\li454\\ri454 \\b\\f0\\fs24 Altera\\\'e7\\\'e3o;}'
+      + '{\\s24\\qc\\sb180\\sa180 \\b\\f0\\fs24\\cf0 Subt\\\'edtulo;}'
+      + '{\\s25\\sl240\\slmult1\\sa0 \\b\\f0\\fs20\\cf0 Tabela;}}';
     const doc = '{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset0 Calibri;}}' + ct + st
       + '\\paperw12240\\paperh15840\\margl1800\\margt1440\\margr1800\\margb1440\\widowctrl\\sectd\n' + corpo + '}';
     return new Blob([doc], { type: 'application/rtf' });
